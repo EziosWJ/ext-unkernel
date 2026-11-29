@@ -44,6 +44,7 @@ describe("preferences defaults", () => {
       memoryMiB: null,
       persistData: true,
       wispUrl: "",
+      fetchRoutes: [],
       terminalFontSize: DEFAULT_TERMINAL_FONT_SIZE,
       terminalRenderer: "dom",
       language: "auto",
@@ -88,6 +89,27 @@ describe("preferences sanitization", () => {
     expect(clean.language).toBe("auto");
   });
 
+  it("normalizes fetch routes and keeps the first complete entry for each id and host", () => {
+    const targetUrl = "https://example.com/base";
+    const clean = sanitizePreferences({
+      fetchRoutes: [
+        { id: " One ", host: " EXAMPLE.TEST ", targetUrl: ` ${targetUrl} ` },
+        { id: "One", host: "other.test", targetUrl },
+        { id: "Two", host: "example.test", targetUrl },
+        { id: "Two", host: "other.test", targetUrl },
+        { id: " ", host: "no-id.test", targetUrl },
+        { id: "no-host", targetUrl },
+        { id: "no-target", host: "no-target.test", targetUrl: " " },
+        null,
+      ],
+    });
+    expect(clean.fetchRoutes).toEqual([
+      { id: "One", host: "example.test", targetUrl },
+      { id: "Two", host: "other.test", targetUrl },
+    ]);
+    expect(sanitizePreferences({ fetchRoutes: "bad" }).fetchRoutes).toEqual([]);
+  });
+
   it("accepts every documented language preference and defaults an absent one to auto", () => {
     expect(sanitizePreferences({ language: "zh-CN" }).language).toBe("zh-CN");
     expect(sanitizePreferences({ language: "en" }).language).toBe("en");
@@ -121,6 +143,7 @@ describe("preferences persistence", () => {
       memoryMiB: 1024,
       persistData: false,
       wispUrl: "wss://wisp.example.com/",
+      fetchRoutes: [{ id: "docs", host: " Docs.test ", targetUrl: " https://example.com/docs " }],
       terminalFontSize: 15,
       terminalRenderer: "webgl",
       language: "zh-CN",
@@ -130,6 +153,9 @@ describe("preferences persistence", () => {
     expect(PREFERENCE_STORAGE_KEY).toBe("ext-unkernel:v1:preferences");
     expect(loadPreferences()).toEqual(saved);
     expect(loadPreferences().terminalRenderer).toBe("webgl");
+    expect(loadPreferences().fetchRoutes).toEqual([
+      { id: "docs", host: "docs.test", targetUrl: "https://example.com/docs" },
+    ]);
     expect(loadPreferences()).not.toBe(saved);
   });
 
@@ -142,7 +168,7 @@ describe("preferences persistence", () => {
     expect(loadPreferences().language).toBe("auto");
   });
 
-  it("supplies language and renderer defaults for legacy preferences", () => {
+  it("supplies language, renderer and fetch route defaults for legacy preferences", () => {
     localStorage.setItem(
       PREFERENCE_STORAGE_KEY,
       JSON.stringify({
@@ -159,6 +185,7 @@ describe("preferences persistence", () => {
     expect(loaded).toMatchObject({
       selectedDistroId: "none",
       persistData: false,
+      fetchRoutes: [],
       terminalFontSize: 12,
       terminalRenderer: "dom",
       language: "auto",

@@ -12,6 +12,7 @@ import type { Preferences } from "../runtime/preferences";
 export interface BootSplashProps {
   snapshot: KernelSnapshotState;
   preferences: Preferences;
+  networkLabel: string;
   /** The distro resolved for the next boot. */
   distro: DistroEntry;
   onBoot(): void;
@@ -54,19 +55,6 @@ function formatBytes(bytes: number | null): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
-function wispHost(raw: string): string {
-  const value = raw.trim();
-  if (!value) return "";
-  if (/^wss?:\/\//i.test(value)) {
-    try {
-      return new URL(value).host || value;
-    } catch {
-      return value;
-    }
-  }
-  return value;
-}
-
 function imageLabel(distro: DistroEntry, t: TFunction): string {
   if (distro.url === null) return t("boot.image.initramfsOnly");
   if (distro.url.startsWith("./")) return t("boot.image.bundled", { url: distro.url });
@@ -83,13 +71,6 @@ function persistenceLabel(preferences: Preferences, t: TFunction): string {
   return preferences.persistData ? t("boot.data.persistent") : t("boot.data.temporary");
 }
 
-function networkLabel(preferences: Preferences, t: TFunction): string {
-  const host = wispHost(preferences.wispUrl);
-  return host
-    ? t("boot.network.wisp", { host })
-    : t("boot.network.offline");
-}
-
 function describeExit(snapshot: KernelSnapshotState, t: TFunction): string | null {
   const exit = snapshot.exit;
   if (!exit) return null;
@@ -100,6 +81,7 @@ function describeExit(snapshot: KernelSnapshotState, t: TFunction): string | nul
 export default function BootSplash({
   snapshot,
   preferences,
+  networkLabel,
   distro,
   onBoot,
   onCancelBoot,
@@ -410,7 +392,7 @@ export default function BootSplash({
           </div>
           <div className="boot-meta-item">
             <span className="boot-meta-label">{t("boot.meta.network")}</span>
-            <span className="boot-meta-value">{networkLabel(preferences, t)}</span>
+            <span className="boot-meta-value">{networkLabel}</span>
           </div>
         </div>
 

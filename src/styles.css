@@ -1361,6 +1361,10 @@ textarea {
   color: var(--text);
 }
 
+.statusbar-net-stats {
+  font-family: var(--font-mono);
+}
+
 .statusbar-value.is-warn {
   color: var(--warning);
 }
@@ -1765,6 +1769,26 @@ textarea {
   flex-direction: row;
   align-items: center;
   gap: 8px;
+}
+
+.wisp-probe-form,
+.fetch-route-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.fetch-route-form {
+  margin-top: 8px;
+}
+
+.wisp-probe-form .form-field {
+  flex: 1 1 220px;
+}
+
+.fetch-route-form .form-field {
+  flex: 1 1 130px;
 }
 
 .input {

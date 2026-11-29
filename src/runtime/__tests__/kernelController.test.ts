@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { CreateKernelOptions, DiskSpec, ExecResult, ExitResult, PtyEnd, WorkerKernel } from "unkernel/web";
 import { resolveDistro } from "../distros";
 import { defaultPreferences } from "../preferences";
+import { buildNetSpec } from "../network";
 import type { PreflightDiagnostics } from "../preflight";
 import {
   MAX_SHELLS,
@@ -197,6 +198,7 @@ describe("KernelController state machine", () => {
     const state = kernelController.getSnapshot();
     expect(state.status).toBe("idle");
     expect(state.disks).toEqual([]);
+    expect(state.netStats).toBeNull();
     expect(state.log).toEqual([]);
     expect(kernelController.getSnapshot()).toBe(state); // stable for useSyncExternalStore
   });
@@ -369,6 +371,71 @@ describe("KernelController state machine", () => {
     expect(state.status).toBe("error");
     expect(state.detail).toContain("Wisp servers must use ws:// or wss://");
     expect(createKernel).not.toHaveBeenCalled();
+  });
+
+  it("passes fetch routes to buildNetSpec and boots a routes-only configuration", async () => {
+    const fake = createFakeKernel();
+    const createKernel = makeCreateKernel(fake);
+    const buildNetwork = vi.fn(buildNetSpec);
+    const controller = createKernelController({
+      ...baseDeps(fake.kernel), createKernel, buildNetSpec: buildNetwork,
+    });
+    const fetchRoutes = [{ id: "docs", host: "docs.test", targetUrl: "https://example.com/docs" }];
+
+    await controller.boot({ ...defaultPreferences(), fetchRoutes });
+    expect(buildNetwork).toHaveBeenCalledWith("", fetchRoutes);
+    expect(bootOptions(createKernel).net).toEqual({
+      kind: "net",
+      backend: { kind: "wisp", servers: [], routes: { "docs.test": "https://example.com/docs" } },
+    });
+    expect(controller.getSnapshot()).toMatchObject({
+      status: "running", network: { wispUrl: "", routeCount: 1 }, netStats: null,
+    });
+    await controller.forceStop();
+  });
+
+  it("publishes changed network stats every two seconds and stops polling on exit", async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = createFakeKernel();
+      const stats = { rx: 12, tx: 34, tcpOpened: 1, udpOpened: 2, dns: 3 };
+      const readStats = vi.fn(() => ({ net: stats }));
+      const vm = { ...fake.kernel, stats: readStats };
+      const offlineVm = { ...createFakeKernel().kernel, stats: readStats };
+      const createKernel = vi.fn<KernelFactory>(async () => offlineVm as unknown as WorkerKernel)
+        .mockResolvedValueOnce(vm as unknown as WorkerKernel);
+      const controller = createKernelController({ ...baseDeps(vm), buildNetSpec, createKernel });
+
+      await controller.boot({ ...defaultPreferences(), wispUrl: "wss://wisp.example.com/" });
+      const before = controller.getSnapshot();
+      expect(before.netStats).toEqual(stats);
+      expect(readStats).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1999);
+      expect(readStats).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1);
+      expect(readStats).toHaveBeenCalledTimes(2);
+      expect(controller.getSnapshot()).toBe(before);
+
+      stats.rx = 56;
+      stats.dns = 4;
+      vi.advanceTimersByTime(2000);
+      expect(controller.getSnapshot().netStats).toEqual(stats);
+      expect(before.netStats).toMatchObject({ rx: 12, dns: 3 });
+
+      fake.exitWith({ kind: "halt", code: 0, reason: "power off" });
+      await fake.kernel.exited;
+      expect(controller.getSnapshot()).toMatchObject({ status: "stopped", network: null, netStats: null });
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(2000);
+      expect(readStats).toHaveBeenCalledTimes(3);
+
+      await controller.boot(defaultPreferences());
+      expect(controller.getSnapshot()).toMatchObject({ status: "running", netStats: null });
+      expect(readStats).toHaveBeenCalledTimes(3);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each(["rejects", "resolves"])("releases the disk lock when cancelled createKernel %s", async (outcome) => {

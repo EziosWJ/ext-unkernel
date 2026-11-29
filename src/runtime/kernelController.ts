@@ -15,6 +15,7 @@ import {
   type ExitKind,
   type ExitResult,
   type NetSpec,
+  type NetStats,
   type Pty,
   type WorkerKernel,
 } from "unkernel/web";
@@ -23,8 +24,10 @@ import { buildNetSpec as sdkBuildNetSpec } from "./network";
 import { runPreflight as sdkRunPreflight, type PreflightDiagnostics } from "./preflight";
 import { acquireDiskLock, downloadKwsparse as sdkDownloadKwsparse, type DiskLock, type KwsparseDownload } from "./storage";
 import { NoopDisplayAdapter, type DisplayAdapter } from "./displayAdapter";
-import type { CustomDistro, Preferences } from "./preferences";
+import type { CustomDistro, FetchRouteEntry, Preferences } from "./preferences";
 import { t } from "../i18n/translate";
+
+export type NetStatsSnapshot = Readonly<NetStats>;
 
 export type KernelStatus =
   | "idle"
@@ -128,6 +131,9 @@ export interface KernelSnapshotState {
   distro: { id: string; name: string; url: string | null } | null;
   /** Memory requested for the boot; the size actually allocated once running. */
   memoryMiB: number | null;
+  /** Network settings accepted for the current boot. */
+  network: { wispUrl: string; routeCount: number } | null;
+  netStats: NetStatsSnapshot | null;
   /** Attached disks (planned before boot, live while running). */
   disks: readonly DiskRuntimeState[];
   /** Boot progress while booting, else null. */
@@ -151,7 +157,7 @@ export interface KernelControllerDeps {
   runPreflight: () => Promise<PreflightDiagnostics>;
   acquireDiskLock: () => Promise<DiskLock>;
   resolveDistro: (id: string, customDistros: readonly CustomDistro[]) => DistroEntry;
-  buildNetSpec: (wispUrl: string) => NetSpec | undefined;
+  buildNetSpec: (wispUrl: string, fetchRoutes: readonly FetchRouteEntry[]) => NetSpec | undefined;
   downloadKwsparse: (parts: BlobPart[], blocks: number) => Promise<KwsparseDownload>;
   autoMemoryMiB: () => { mib: number; why: string };
   /** The page URL assets resolve against; null outside a browser (tests, Node). */
@@ -163,7 +169,7 @@ const DEFAULT_DEPS: KernelControllerDeps = {
   runPreflight: () => sdkRunPreflight(),
   acquireDiskLock: () => acquireDiskLock(),
   resolveDistro: (id, customDistros) => sdkResolveDistro(id, customDistros),
-  buildNetSpec: (wispUrl) => sdkBuildNetSpec(wispUrl),
+  buildNetSpec: sdkBuildNetSpec,
   downloadKwsparse: (parts, blocks) => sdkDownloadKwsparse(parts, blocks),
   autoMemoryMiB: () => autoMemoryMiB(),
   locationHref: () => (typeof location !== "undefined" && location?.href ? location.href : null),
@@ -416,6 +422,10 @@ export class KernelController {
   private activeTab = "console";
 
   private vm: WorkerKernel | null = null;
+  private network: KernelSnapshotState["network"] = null;
+  private netEnabled = false;
+  private netStats: NetStatsSnapshot | null = null;
+  private netStatsTimer: ReturnType<typeof setInterval> | null = null;
   private outputOff: (() => void) | null = null;
   private bootAbort: AbortController | null = null;
   private diskLock: DiskLock | null = null;
@@ -473,6 +483,8 @@ export class KernelController {
       preflight: this.preflight,
       distro: this.distro,
       memoryMiB: this.memoryMiB,
+      network: this.network,
+      netStats: this.netStats,
       disks: this.snapshotDisks(),
       progress: this.progress,
       shells: this.shells.map((shell) => ({ ...shell.info })),
@@ -590,20 +602,22 @@ export class KernelController {
     const distro = this.deps.resolveDistro(prefs.selectedDistroId, prefs.customDistros);
     this.distro = { id: distro.id, name: distro.name, url: distro.url };
 
-    // Validate the Wisp URL before touching Web Locks or the network.
+    // Validate networking before touching Web Locks or starting the guest.
     let net: NetSpec | undefined;
     try {
-      net = this.deps.buildNetSpec(prefs.wispUrl);
+      net = this.deps.buildNetSpec(prefs.wispUrl, prefs.fetchRoutes);
     } catch (error) {
       this.bootAbort = null;
       this.problems = [describeError(error)];
       this.setStatus(
         "error",
-        t("kernel.wispInvalid", { detail: describeError(error) }),
+        t("kernel.networkInvalid", { detail: describeError(error) }),
       );
       this.emit();
       return;
     }
+    this.netEnabled = net !== undefined;
+    this.network = { wispUrl: prefs.wispUrl, routeCount: prefs.fetchRoutes.length };
 
     if (prefs.persistData) {
       let lock: DiskLock;
@@ -712,6 +726,7 @@ export class KernelController {
   }
 
   private resetForBoot(): void {
+    this.resetNetwork();
     this.problems = [];
     this.notice = null;
     this.noticeTone = "warn";
@@ -745,11 +760,40 @@ export class KernelController {
       (error: unknown) =>
         this.handleExit(vm, { kind: "fatal", code: 255, reason: describeError(error), error }),
     );
+    if (this.netEnabled) {
+      this.refreshNetStats(vm);
+      this.netStatsTimer = setInterval(() => {
+        if (this.currentStatus === "running" && this.refreshNetStats(vm)) this.emit();
+      }, 2000);
+    }
     this.emit();
+  }
+
+  private refreshNetStats(vm: WorkerKernel): boolean {
+    const net = typeof vm.stats === "function" ? vm.stats()?.net : undefined;
+    const previous = this.netStats;
+    if (
+      net?.rx === previous?.rx &&
+      net?.tx === previous?.tx &&
+      net?.tcpOpened === previous?.tcpOpened &&
+      net?.udpOpened === previous?.udpOpened &&
+      net?.dns === previous?.dns
+    ) return false;
+    this.netStats = net ? { ...net } : null;
+    return true;
+  }
+
+  private resetNetwork(): void {
+    if (this.netStatsTimer !== null) clearInterval(this.netStatsTimer);
+    this.netStatsTimer = null;
+    this.netStats = null;
+    this.netEnabled = false;
+    this.network = null;
   }
 
   private handleExit(vm: WorkerKernel, exit: ExitResult): void {
     if (this.vm !== vm) return; // already handled (stop() and exited both report it)
+    this.resetNetwork();
     this.outputOff?.();
     this.outputOff = null;
     this.vm = null;

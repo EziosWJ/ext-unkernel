@@ -21,6 +21,12 @@ export interface CustomDistro {
   description?: string;
 }
 
+export interface FetchRouteEntry {
+  id: string;
+  host: string;
+  targetUrl: string;
+}
+
 export type TerminalRenderer = "dom" | "webgl";
 
 export interface Preferences {
@@ -31,8 +37,9 @@ export interface Preferences {
   memoryMiB: number | null;
   /** Mount the IndexedDB backed /data disk (false = temporary mode). */
   persistData: boolean;
-  /** Wisp proxy URL; "" means offline. */
+  /** Wisp proxy URL; "" leaves the proxy disabled. */
   wispUrl: string;
+  fetchRoutes: FetchRouteEntry[];
   terminalFontSize: number;
   terminalRenderer: TerminalRenderer;
   /** Interface language: "auto" follows navigator.languages. */
@@ -52,6 +59,7 @@ export function defaultPreferences(): Preferences {
     memoryMiB: null,
     persistData: true,
     wispUrl: "",
+    fetchRoutes: [],
     terminalFontSize: DEFAULT_TERMINAL_FONT_SIZE,
     terminalRenderer: "dom",
     language: "auto",
@@ -74,6 +82,25 @@ function sanitizeCustomDistros(value: unknown): CustomDistro[] {
     distros.push(description ? { id, name, url, description } : { id, name, url });
   }
   return distros;
+}
+
+function sanitizeFetchRoutes(value: unknown): FetchRouteEntry[] {
+  if (!Array.isArray(value)) return [];
+  const routes: FetchRouteEntry[] = [];
+  const ids = new Set<string>();
+  const hosts = new Set<string>();
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object") continue;
+    const entry = raw as Record<string, unknown>;
+    const id = typeof entry.id === "string" ? entry.id.trim() : "";
+    const host = typeof entry.host === "string" ? entry.host.trim().toLowerCase() : "";
+    const targetUrl = typeof entry.targetUrl === "string" ? entry.targetUrl.trim() : "";
+    if (!id || !host || !targetUrl || ids.has(id) || hosts.has(host)) continue;
+    ids.add(id);
+    hosts.add(host);
+    routes.push({ id, host, targetUrl });
+  }
+  return routes;
 }
 
 function sanitizeMemoryMiB(value: unknown): number | null {
@@ -100,6 +127,7 @@ export function sanitizePreferences(value: unknown): Preferences {
     memoryMiB: sanitizeMemoryMiB(raw.memoryMiB),
     persistData: typeof raw.persistData === "boolean" ? raw.persistData : defaults.persistData,
     wispUrl: typeof raw.wispUrl === "string" ? raw.wispUrl.trim() : defaults.wispUrl,
+    fetchRoutes: sanitizeFetchRoutes(raw.fetchRoutes),
     terminalFontSize: sanitizeTerminalFontSize(raw.terminalFontSize),
     terminalRenderer: raw.terminalRenderer === "webgl" ? "webgl" : "dom",
     language: sanitizeLanguagePreference(raw.language),

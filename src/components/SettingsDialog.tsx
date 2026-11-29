@@ -1,6 +1,6 @@
 // Settings & diagnostics dialog (Task 5): remote image registry with a Range +
-// CORS probe, kernel memory, /data persistence, terminal font size, the reserved
-// Wisp proxy field with validation, environment diagnostics and the license
+// CORS probe, kernel memory, /data persistence, terminal font size, Wisp and
+// HTTP fetch routes, environment diagnostics and the license
 // links. Settings updates are saved through App's preference store.
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { autoMemoryMiB } from "unkernel/web";
@@ -14,13 +14,14 @@ import {
   type DistroProbeResult,
 } from "../runtime/distros";
 import type { KernelSnapshotState } from "../runtime/kernelController";
-import { validateWispUrl } from "../runtime/network";
+import { probeWispServer, validateFetchRoutes, validateWispUrl, type WispProbeResult } from "../runtime/network";
 import {
   DEFAULT_DISTRO_ID,
   MAX_TERMINAL_FONT_SIZE,
   MIN_MEMORY_MIB,
   MIN_TERMINAL_FONT_SIZE,
   type CustomDistro,
+  type FetchRouteEntry,
   type Preferences,
 } from "../runtime/preferences";
 import type { PreflightDiagnostics } from "../runtime/preflight";
@@ -399,6 +400,109 @@ function DistroMirrorImport({ distros, onImport }: {
   );
 }
 
+function FetchRoutesForm({ routes, onChange }: {
+  routes: FetchRouteEntry[];
+  onChange(routes: FetchRouteEntry[]): void;
+}) {
+  const { t } = useI18n();
+  const [host, setHost] = useState("");
+  const [targetUrl, setTargetUrl] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  function addRoute(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const hostname = host.trim().toLowerCase();
+    const ids = new Set(routes.map((route) => route.id));
+    let id = hostname;
+    for (let suffix = 2; ids.has(id); suffix += 1) id = `${hostname}-${suffix}`;
+    const next = [...routes, { id, host: hostname, targetUrl: targetUrl.trim() }];
+    const result = validateFetchRoutes(next);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    onChange(next);
+    setHost("");
+    setTargetUrl("");
+    setError(null);
+  }
+
+  return (
+    <section className="dialog-section" aria-labelledby="settings-fetch-routes-title">
+      <h4 className="dialog-section-title" id="settings-fetch-routes-title">
+        {t("settings.fetchRoutes.title")}
+      </h4>
+      {routes.length > 0 ? (
+        <div className="data-table-wrap">
+          <table className="data-table" aria-labelledby="settings-fetch-routes-title">
+            <thead>
+              <tr>
+                <th scope="col">{t("settings.fetchRoutes.host")}</th>
+                <th scope="col">{t("settings.fetchRoutes.target")}</th>
+                <th scope="col" className="table-actions-head">{t("common.actions")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {routes.map((route) => (
+                <tr key={route.id}>
+                  <td><code className="table-mono">{route.host}</code></td>
+                  <td><code className="table-mono">{route.targetUrl}</code></td>
+                  <td>
+                    <div className="table-actions">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger"
+                        aria-label={t("settings.fetchRoutes.deleteAria", { host: route.host })}
+                        onClick={() => {
+                          onChange(routes.filter((entry) => entry.id !== route.id));
+                          setError(null);
+                        }}
+                      >
+                        {t("settings.fetchRoutes.delete")}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      <form className="fetch-route-form" onSubmit={addRoute}>
+        <label className="form-field">
+          <span className="form-field-label">{t("settings.fetchRoutes.host")}</span>
+          <input
+            className="input input-mono"
+            value={host}
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(event) => {
+              setHost(event.target.value);
+              setError(null);
+            }}
+          />
+        </label>
+        <label className="form-field">
+          <span className="form-field-label">{t("settings.fetchRoutes.target")}</span>
+          <input
+            className="input input-mono"
+            value={targetUrl}
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(event) => {
+              setTargetUrl(event.target.value);
+              setError(null);
+            }}
+          />
+        </label>
+        <button type="submit" className="btn">{t("settings.fetchRoutes.add")}</button>
+      </form>
+      {error ? <p className="validation is-error" role="alert">{error}</p> : null}
+      <p className="dialog-hint">{t("settings.fetchRoutes.hint")}</p>
+    </section>
+  );
+}
+
 export default function SettingsDialog({
   preferences,
   onChange,
@@ -430,6 +534,8 @@ export default function SettingsDialog({
 
   // Wisp (kept as typed so the field never loses a trailing character)
   const [wispDraft, setWispDraft] = useState(preferences.wispUrl);
+  const [wispTesting, setWispTesting] = useState(false);
+  const [wispProbe, setWispProbe] = useState<{ input: string; result: WispProbeResult } | null>(null);
 
   // Diagnostics
   const [preflight, setPreflight] = useState<PreflightDiagnostics | null>(initialPreflight);
@@ -535,10 +641,23 @@ export default function SettingsDialog({
 
   const handleWispChange = (value: string) => {
     setWispDraft(value);
+    setWispProbe(null);
     onChange({ wispUrl: value });
   };
 
+  const testWisp = async () => {
+    setWispTesting(true);
+    setWispProbe(null);
+    try {
+      const result = await probeWispServer(wispDraft);
+      setWispProbe({ input: wispDraft, result });
+    } finally {
+      setWispTesting(false);
+    }
+  };
+
   const wisp = validateWispUrl(wispDraft);
+  const wispResult = wispProbe?.input === wispDraft ? wispProbe.result : null;
   const checks = preflight ? buildChecks(preflight, t) : [];
   const runtimeAffected =
     status === "running" || status === "booting" || status === "stopping" || status === "preflight";
@@ -837,19 +956,29 @@ header Access-Control-Expose-Headers "Content-Range, ETag, Last-Modified"`}</pre
         <h3 className="dialog-section-title" id="settings-wisp-title">
           {t("settings.wisp.title")}
         </h3>
-        <label className="form-field" htmlFor="settings-wisp">
-          <span className="form-field-label">{t("settings.wisp.label")}</span>
-          <input
-            id="settings-wisp"
-            className="input input-mono"
-            value={wispDraft}
-            placeholder={t("settings.wisp.placeholder")}
-            spellCheck={false}
-            autoComplete="off"
-            aria-invalid={!wisp.ok}
-            onChange={(event) => handleWispChange(event.target.value)}
-          />
-        </label>
+        <div className="wisp-probe-form">
+          <label className="form-field" htmlFor="settings-wisp">
+            <span className="form-field-label">{t("settings.wisp.label")}</span>
+            <input
+              id="settings-wisp"
+              className="input input-mono"
+              value={wispDraft}
+              placeholder={t("settings.wisp.placeholder")}
+              spellCheck={false}
+              autoComplete="off"
+              aria-invalid={!wisp.ok}
+              onChange={(event) => handleWispChange(event.target.value)}
+            />
+          </label>
+          <button
+            type="button"
+            className="btn"
+            disabled={!wisp.ok || !wisp.url || wispTesting}
+            onClick={() => void testWisp()}
+          >
+            {t(wispTesting ? "settings.wisp.testing" : "settings.wisp.test")}
+          </button>
+        </div>
         {wisp.ok ? (
           wisp.url ? (
             <p className="validation is-ok">
@@ -863,6 +992,13 @@ header Access-Control-Expose-Headers "Content-Range, ETag, Last-Modified"`}</pre
             {wisp.error}
           </p>
         )}
+        {wispResult ? (
+          <p className={`validation ${wispResult.ok ? "is-ok" : "is-error"}`} role="status">
+            {wispResult.ok
+              ? t("settings.wisp.probeOk", { ms: wispResult.latencyMs, credit: wispResult.initialCredit })
+              : wispResult.error}
+          </p>
+        ) : null}
 
         <div className="dialog-notice is-warn">
           <p>
@@ -874,6 +1010,10 @@ header Access-Control-Expose-Headers "Content-Range, ETag, Last-Modified"`}</pre
             {t("settings.wisp.whitelist")}
           </p>
         </div>
+        <FetchRoutesForm
+          routes={preferences.fetchRoutes}
+          onChange={(fetchRoutes) => onChange({ fetchRoutes })}
+        />
       </section>
 
       <section className="dialog-section" aria-labelledby="settings-diagnostics-title">

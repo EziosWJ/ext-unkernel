@@ -26,6 +26,7 @@ import { applyDocumentLanguage, setActiveLanguage, type TFunction } from "./i18n
 import { NoopDisplayAdapter } from "./runtime/displayAdapter";
 import { listDistros, resolveDistro } from "./runtime/distros";
 import { kernelController, MAX_SHELLS, type KernelSnapshotState } from "./runtime/kernelController";
+import { validateWispUrl } from "./runtime/network";
 import { loadPreferences, savePreferences, type Preferences } from "./runtime/preferences";
 
 interface ToastState {
@@ -68,16 +69,16 @@ function errorMessage(error: unknown): string {
 }
 
 function wispHost(raw: string): string {
-  const value = raw.trim();
-  if (!value) return "";
-  if (/^wss?:\/\//i.test(value)) {
-    try {
-      return new URL(value).host || value;
-    } catch {
-      return value;
-    }
-  }
-  return value;
+  const wisp = validateWispUrl(raw);
+  return wisp.ok && wisp.url && !wisp.url.startsWith("/") ? new URL(wisp.url).host : "";
+}
+
+function networkLabel(wispUrl: string, count: number, t: TFunction): string {
+  const host = wispHost(wispUrl);
+  if (host && count > 0) return t("app.wispRoutesValue", { host, count });
+  if (host) return t("app.wispValue", { host });
+  if (count > 0) return t("app.routesValue", { count });
+  return t("app.statusbarOffline");
 }
 
 function memoryStatus(
@@ -350,7 +351,13 @@ export default function App() {
   const notice = snapshot.notice && snapshot.notice !== dismissedNotice ? snapshot.notice : null;
 
   const disk = diskStatus(snapshot, preferences, t);
-  const network = wispHost(preferences.wispUrl);
+  const network = running || status === "booting" || status === "stopping" ? snapshot.network : null;
+  const networkStatus = networkLabel(
+    network?.wispUrl ?? preferences.wispUrl,
+    network?.routeCount ?? preferences.fetchRoutes.length,
+    t,
+  );
+  const netStats = running ? snapshot.netStats : null;
   const showCloseWarning =
     status === "running" || status === "booting" || status === "stopping";
   const statusHint =
@@ -429,6 +436,7 @@ export default function App() {
           <BootSplash
             snapshot={snapshot}
             preferences={preferences}
+            networkLabel={networkStatus}
             distro={distro}
             onBoot={handleBoot}
             onCancelBoot={handleCancelBoot}
@@ -449,11 +457,19 @@ export default function App() {
         </span>
         <span className="statusbar-item">
           <span className="statusbar-key">{t("app.statusbarNetwork")}</span>
-          <span className="statusbar-value">
-            {network
-              ? t("app.wispValue", { host: network })
-              : t("app.statusbarOffline")}
-          </span>
+          <span className="statusbar-value">{networkStatus}</span>
+          {netStats ? (
+            <span
+              className="statusbar-net-stats"
+              title={t("app.networkStatsTitle", {
+                tcp: netStats.tcpOpened,
+                udp: netStats.udpOpened,
+                dns: netStats.dns,
+              })}
+            >
+              ↓{netStats.rx} ↑{netStats.tx}
+            </span>
+          ) : null}
         </span>
         <span className="statusbar-item">
           <span className="statusbar-key">{t("app.statusbarDisk")}</span>
