@@ -6,3 +6,9 @@ web/
 *.zip
 *.log
 .DS_Store
+
+# Pinned upstream binaries and generated license notices (see scripts/fetch-assets.mjs)
+public/assets/unkernel.wasm.gz
+public/distros/*.erofs
+public/THIRD-PARTY.md
+public/licenses/

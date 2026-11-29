@@ -29,6 +29,7 @@
   "entry": {
     "web": "web/index.html"
   },
+  "icon": "web/icon.svg",
   "locales": {
     "zh-CN": {
       "name": "Unkernel Linux",
