@@ -402,6 +402,15 @@ export class KernelController {
     return this.currentStatus;
   }
 
+  /**
+   * The live kernel handle while an instance runs (null otherwise). The file
+   * helpers (uploadFile in runtime/files.ts) take a KernelHandle; the UI
+   * passes this to them and never stores it beyond the running state.
+   */
+  get kernel(): WorkerKernel | null {
+    return this.currentStatus === "running" ? this.vm : null;
+  }
+
   // --- subscription -------------------------------------------------------
 
   /** Subscribe to state changes (useSyncExternalStore's subscribe). Returns the unsubscribe function. */
@@ -818,6 +827,17 @@ export class KernelController {
       this.emit();
       throw error instanceof Error ? error : new Error(String(error));
     }
+  }
+
+  /**
+   * Activate a tab: "console" or an open shell id. Unknown or closed shell
+   * ids are ignored, so a stale tab selection cannot point at nothing.
+   */
+  selectTab(id: string): void {
+    if (id !== "console" && !this.findShell(id)) return;
+    if (this.activeTab === id) return;
+    this.activeTab = id;
+    this.emit();
   }
 
   /** The output kept for a shell (empty when it is unknown or has none yet). */
