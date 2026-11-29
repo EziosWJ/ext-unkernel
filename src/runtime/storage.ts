@@ -18,6 +18,7 @@ import {
   resetDataDisk,
   type CowDisk,
 } from "unkernel/web";
+import { t } from "../i18n/translate";
 
 function defaultKernelUrl(): URL | string {
   return typeof location !== "undefined" && location?.href
@@ -140,7 +141,7 @@ export interface KwsparseDownload {
  */
 export async function downloadKwsparse(parts: BlobPart[], blocks: number): Promise<KwsparseDownload> {
   if (typeof document === "undefined") {
-    throw new Error("downloadKwsparse() needs a browser document to start the download.");
+    throw new Error(t("errors.storage.noDocument"));
   }
   const blob = await gzipBlob(parts);
   const name = `kwdata-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.kwsparse.gz`;
@@ -167,9 +168,7 @@ async function loadDataDiskTemplate(kernelUrl: URL | string): Promise<Uint8Array
   const module = await loadKernelModule(kernelUrl);
   const template = bundledBoot(module).datadisk;
   if (!template) {
-    throw new Error(
-      "This kernel bundle has no unkernel.datadisk template, so the persistent /data disk cannot be opened.",
-    );
+    throw new Error(t("errors.storage.noTemplate"));
   }
   return template;
 }
@@ -186,15 +185,12 @@ export async function exportStoppedDataDisk(kernelUrl: URL | string = defaultKer
     disk = await openDataDisk({ template });
   } catch (error) {
     const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-    throw new Error(
-      `Could not open the saved data disk for export (${detail}). ` +
-        "If it belongs to another format or another image, reset the stored data disk first.",
-    );
+    throw new Error(t("errors.storage.exportOpen", { detail }));
   }
   try {
     if (!disk.persistent) {
       throw new Error(
-        `The data disk is not persistent (${disk.notice ?? "IndexedDB unavailable"}); there is nothing saved to export.`,
+        t("errors.storage.notPersistent", { notice: disk.notice ?? "IndexedDB unavailable" }),
       );
     }
     const { parts, blocks } = await disk.exportParts();
@@ -221,7 +217,7 @@ export async function importDataDiskFile(
   } else if (typeof Blob !== "undefined" && fileOrBytes instanceof Blob) {
     bytes = await fileOrBytes.arrayBuffer();
   } else {
-    throw new TypeError("importDataDiskFile() expects a File, Blob, Uint8Array or ArrayBuffer.");
+    throw new TypeError(t("errors.storage.badImportInput"));
   }
   return importDataDisk(bytes);
 }

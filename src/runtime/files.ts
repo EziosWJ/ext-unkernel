@@ -17,6 +17,7 @@
 // readPaths() is the way back (a single file as it is, a folder or several as
 // a .tar.gz).
 import type { KernelHandle } from "unkernel/web";
+import { t } from "../i18n/translate";
 
 /** The longest name kept, UTF-8 bytes (ext4's limit is 255; " (999)" and the rest still fit). */
 const NAME_MAX = 200;
@@ -81,7 +82,7 @@ export async function uploadFile(vm: KernelHandle, file: File, opts: { dir?: str
 	const [out, err, fed] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), feeding]);
 	const end = await p.ended.catch(() => null);
 	if (end?.type === "exit" && end.code === 0 && out) return out;
-	const why = err.trim() || (fed?.name === "NotFoundError" || fed?.name === "NotReadableError" ? "it cannot be read (folders are not copied)" : fed?.message) || "the guest's program ended";
+	const why = err.trim() || (fed?.name === "NotFoundError" || fed?.name === "NotReadableError" ? t("errors.files.uploadCannotRead") : fed?.message) || t("errors.files.uploadEnded");
 	throw new Error(`${file.name}: ${why}`);
 }
 
@@ -98,7 +99,7 @@ export async function readPaths(vm: KernelHandle, paths: readonly string[]): Pro
 	p.stdin.close().catch(() => {});
 	const [blob, err] = await Promise.all([new Response(p.stdout).blob(), new Response(p.stderr).text()]);
 	const end = await p.ended;
-	if (end.type !== "exit" || end.code !== 0) throw new Error(err.trim().split("\n")[0] || "the guest's program failed");
+	if (end.type !== "exit" || end.code !== 0) throw new Error(err.trim().split("\n")[0] || t("errors.files.programFailed"));
 	return { name: single ? base(first) : paths.length === 1 ? `${base(first)}.tar.gz` : "files.tar.gz", blob };
 }
 
@@ -256,9 +257,9 @@ export async function listDirectory(vm: KernelHandle, dir: string, opts: ListDir
 		const why =
 			result.stderr.trim().split("\n")[0] ||
 			(result.signal !== null
-				? `the listing script was killed by signal ${result.signal}`
-				: `the listing script exited with status ${result.exitCode}`);
-		throw new Error(`Could not list ${target}: ${why}`);
+				? t("errors.files.listSignal", { signal: String(result.signal) })
+				: t("errors.files.listStatus", { status: String(result.exitCode) }));
+		throw new Error(t("errors.files.listFailed", { path: target, reason: why }));
 	}
 	return parseDirectoryListing(result.stdout, target);
 }

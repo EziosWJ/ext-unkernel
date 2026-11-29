@@ -5,6 +5,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -19,6 +20,9 @@ import StorageDialog from "./components/StorageDialog";
 import TerminalTabs, { type TerminalTabInfo } from "./components/TerminalTabs";
 import TerminalView, { type ToastTone } from "./components/TerminalView";
 import TopBar, { type DialogKind } from "./components/TopBar";
+import { I18nProvider, createI18nValue, useI18n } from "./i18n/I18nContext";
+import { resolveCurrentLanguage } from "./i18n/language";
+import { applyDocumentLanguage, setActiveLanguage, type TFunction } from "./i18n/translate";
 import { NoopDisplayAdapter } from "./runtime/displayAdapter";
 import { listDistros, resolveDistro } from "./runtime/distros";
 import { kernelController, MAX_SHELLS, type KernelSnapshotState } from "./runtime/kernelController";
@@ -38,6 +42,7 @@ interface BannerProps {
 }
 
 function NoticeBanner({ tone, icon, children, onDismiss }: BannerProps) {
+  const { t } = useI18n();
   return (
     <div className={`banner banner-${tone}`} role={tone === "error" ? "alert" : "status"}>
       <span className="banner-icon" aria-hidden="true">
@@ -45,7 +50,12 @@ function NoticeBanner({ tone, icon, children, onDismiss }: BannerProps) {
       </span>
       <span className="banner-text">{children}</span>
       {onDismiss ? (
-        <button type="button" className="banner-dismiss" aria-label="Dismiss notice" onClick={onDismiss}>
+        <button
+          type="button"
+          className="banner-dismiss"
+          aria-label={t("common.dismissNotice")}
+          onClick={onDismiss}
+        >
           ×
         </button>
       ) : null}
@@ -70,26 +80,40 @@ function wispHost(raw: string): string {
   return value;
 }
 
-function memoryStatus(snapshot: KernelSnapshotState, preferences: Preferences): string {
+function memoryStatus(
+  snapshot: KernelSnapshotState,
+  preferences: Preferences,
+  t: TFunction,
+): string {
   if (snapshot.memoryMiB !== null) {
-    return `${snapshot.memoryMiB} MiB ${snapshot.status === "running" ? "allocated" : "requested"}`;
+    return t(
+      snapshot.status === "running" ? "app.memoryAllocated" : "app.memoryRequested",
+      { mib: snapshot.memoryMiB },
+    );
   }
-  if (preferences.memoryMiB !== null) return `${preferences.memoryMiB} MiB requested`;
-  return "Auto";
+  if (preferences.memoryMiB !== null) {
+    return t("app.memoryRequested", { mib: preferences.memoryMiB });
+  }
+  return t("common.auto");
 }
 
 function diskStatus(
   snapshot: KernelSnapshotState,
   preferences: Preferences,
+  t: TFunction,
 ): { label: string; tone: string } {
   const dataDisk = snapshot.disks.find((disk) => disk.kind === "data");
   if (dataDisk) {
-    if (dataDisk.mode === "snapshot") return { label: "Snapshot (memory only)", tone: "is-warn" };
-    if (dataDisk.mode === "persistent") return { label: "Persistent", tone: "is-good" };
-    return { label: "Attached", tone: "" };
+    if (dataDisk.mode === "snapshot") {
+      return { label: t("app.diskSnapshot"), tone: "is-warn" };
+    }
+    if (dataDisk.mode === "persistent") {
+      return { label: t("app.diskPersistent"), tone: "is-good" };
+    }
+    return { label: t("app.diskAttached"), tone: "" };
   }
-  if (preferences.persistData) return { label: "Persistent", tone: "is-good" };
-  return { label: "Disabled", tone: "" };
+  if (preferences.persistData) return { label: t("app.diskPersistent"), tone: "is-good" };
+  return { label: t("app.diskDisabled"), tone: "" };
 }
 
 export default function App() {
@@ -98,6 +122,16 @@ export default function App() {
   const [toast, setToast] = useState<ToastState | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [dismissedNotice, setDismissedNotice] = useState<string | null>(null);
+
+  // App owns the language preference. "auto" is resolved against the current
+  // navigator on every render, so switching back to auto re-detects at once.
+  const language = resolveCurrentLanguage(preferences.language);
+  const i18n = useMemo(() => createI18nValue(language), [language]);
+  const { t } = i18n;
+  useLayoutEffect(() => {
+    setActiveLanguage(language);
+    applyDocumentLanguage(language);
+  }, [language]);
 
   const preferencesRef = useRef(preferences);
   preferencesRef.current = preferences;
@@ -173,9 +207,9 @@ export default function App() {
 
   const handleBoot = useCallback(() => {
     void kernelController.boot(preferencesRef.current, NoopDisplayAdapter).catch((error: unknown) => {
-      showToast(`Boot failed: ${errorMessage(error)}`, "error");
+      showToast(t("app.toastBootFailed", { detail: errorMessage(error) }), "error");
     });
-  }, [showToast]);
+  }, [showToast, t]);
 
   const handleCancelBoot = useCallback(() => {
     kernelController.cancelBoot();
@@ -184,10 +218,10 @@ export default function App() {
   const handlePoweroff = useCallback(() => {
     void kernelController.poweroff().then((clean) => {
       if (!clean && !kernelController.getSnapshot().notice) {
-        showToast("The guest did not power off; use Force stop if it is stuck.", "error");
+        showToast(t("app.toastPoweroffStuck"), "error");
       }
     });
-  }, [showToast]);
+  }, [showToast, t]);
 
   const handleForceStop = useCallback(() => {
     // A "poweroff timed out, use Force stop" notice has served its purpose once
@@ -203,15 +237,15 @@ export default function App() {
     try {
       const ok = await kernelController.sync();
       showToast(
-        ok ? "Guest file systems flushed to persistent storage." : "The guest did not confirm a flush.",
+        ok ? t("app.toastSyncOk") : t("app.toastSyncNoConfirm"),
         ok ? "success" : "error",
       );
     } catch (error) {
-      showToast(`Sync failed: ${errorMessage(error)}`, "error");
+      showToast(t("app.toastSyncFailed", { detail: errorMessage(error) }), "error");
     } finally {
       setSyncing(false);
     }
-  }, [showToast, syncing]);
+  }, [showToast, syncing, t]);
 
   const handleRestart = useCallback(async () => {
     const before = kernelController.status;
@@ -227,9 +261,9 @@ export default function App() {
         await kernelController.boot(preferencesRef.current, NoopDisplayAdapter);
       }
     } catch (error) {
-      showToast(`Restart failed: ${errorMessage(error)}`, "error");
+      showToast(t("app.toastRestartFailed", { detail: errorMessage(error) }), "error");
     }
-  }, [showToast]);
+  }, [showToast, t]);
 
   const handleNewShell = useCallback(() => {
     void (async () => {
@@ -259,12 +293,19 @@ export default function App() {
   }, []);
 
   const tabs = useMemo<TerminalTabInfo[]>(() => {
-    const list: TerminalTabInfo[] = [{ id: "console", kind: "console", label: "Console" }];
+    const list: TerminalTabInfo[] = [
+      { id: "console", kind: "console", label: t("terminal.console") },
+    ];
     for (const shell of snapshot.shells) {
-      list.push({ id: shell.id, kind: "shell", label: shell.title, status: shell.status });
+      list.push({
+        id: shell.id,
+        kind: "shell",
+        label: t("terminal.shellTitle", { number: shell.number }),
+        status: shell.status,
+      });
     }
     return list;
-  }, [snapshot.shells]);
+  }, [snapshot.shells, t]);
 
   const activeTabId = tabs.some((tab) => tab.id === snapshot.activeTab)
     ? snapshot.activeTab
@@ -278,23 +319,24 @@ export default function App() {
   const snapshotMode = dataDisk?.mode === "snapshot";
   const notice = snapshot.notice && snapshot.notice !== dismissedNotice ? snapshot.notice : null;
 
-  const disk = diskStatus(snapshot, preferences);
+  const disk = diskStatus(snapshot, preferences, t);
   const network = wispHost(preferences.wispUrl);
   const showCloseWarning =
     status === "running" || status === "booting" || status === "stopping";
   const statusHint =
     status === "unsupported"
-      ? "Unsupported browser — no VM can start here."
+      ? t("app.statusHintUnsupported")
       : status === "error"
-        ? "Boot failed — see the error card above."
+        ? t("app.statusHintError")
         : !showCloseWarning && status === "preflight"
-          ? "Preflight only — nothing is running yet."
+          ? t("app.statusHintPreflight")
           : showCloseWarning
-            ? "Closing this window terminates the running browser VM; Sync or Poweroff first."
-            : "Idle — nothing is running.";
+            ? t("app.statusHintClosing")
+            : t("app.statusHintIdle");
 
   return (
-    <div className="app" data-status={status}>
+    <I18nProvider value={i18n}>
+      <div className="app" data-status={status}>
       <TopBar
         snapshot={snapshot}
         distros={distros}
@@ -313,23 +355,20 @@ export default function App() {
 
       {snapshotMode && (running || status === "booting" || status === "stopping") ? (
         <NoticeBanner tone="warn" icon="!">
-          <strong>Snapshot mode.</strong> Writes to <code>/data</code> stay in memory and are
-          lost when this instance stops. Close the other tab that holds the disk lock, then start
-          again to persist.
+          <strong>{t("app.snapshotModeTitle")}</strong> {t("app.snapshotModeBody")}
         </NoticeBanner>
       ) : null}
 
       {!preferences.persistData && (running || status === "booting") ? (
         <NoticeBanner tone="info" icon="i">
-          Temporary mode: no <code>/data</code> disk is attached, so anything written inside the
-          guest disappears when it stops.
+          {t("app.temporaryModeBody")}
         </NoticeBanner>
       ) : null}
 
       {notice ? (
         <NoticeBanner
-          tone={notice.includes("could not save") ? "error" : "warn"}
-          icon={notice.includes("could not save") ? "✕" : "!"}
+          tone={snapshot.noticeTone}
+          icon={snapshot.noticeTone === "error" ? "✕" : "!"}
           onDismiss={() => setDismissedNotice(notice)}
         >
           {notice}
@@ -372,23 +411,24 @@ export default function App() {
       </main>
 
       <footer className="statusbar">
-        <span
-          className="statusbar-item"
-          title="The kernel runs in one Web Worker; messages cross via postMessage."
-        >
-          <span className="statusbar-key">Mode</span>
-          <span className="statusbar-value">Single-core Web Worker</span>
+        <span className="statusbar-item" title={t("app.statusbarModeTitle")}>
+          <span className="statusbar-key">{t("app.statusbarMode")}</span>
+          <span className="statusbar-value">{t("app.statusbarModeValue")}</span>
         </span>
         <span className="statusbar-item">
-          <span className="statusbar-key">Memory</span>
-          <span className="statusbar-value">{memoryStatus(snapshot, preferences)}</span>
+          <span className="statusbar-key">{t("app.statusbarMemory")}</span>
+          <span className="statusbar-value">{memoryStatus(snapshot, preferences, t)}</span>
         </span>
         <span className="statusbar-item">
-          <span className="statusbar-key">Network</span>
-          <span className="statusbar-value">{network ? `Wisp · ${network}` : "Offline"}</span>
+          <span className="statusbar-key">{t("app.statusbarNetwork")}</span>
+          <span className="statusbar-value">
+            {network
+              ? t("app.wispValue", { host: network })
+              : t("app.statusbarOffline")}
+          </span>
         </span>
         <span className="statusbar-item">
-          <span className="statusbar-key">Disk</span>
+          <span className="statusbar-key">{t("app.statusbarDisk")}</span>
           <span className={`statusbar-value ${disk.tone}`.trim()}>{disk.label}</span>
         </span>
         <span className={`statusbar-hint${showCloseWarning ? " is-warn" : ""}`}>{statusHint}</span>
@@ -400,7 +440,7 @@ export default function App() {
           <button
             type="button"
             className="toast-close"
-            aria-label="Dismiss message"
+            aria-label={t("common.dismissMessage")}
             onClick={() => setToast(null)}
           >
             ×
@@ -431,6 +471,7 @@ export default function App() {
           onClose={() => setOpenDialog(null)}
         />
       ) : null}
-    </div>
+      </div>
+    </I18nProvider>
   );
 }

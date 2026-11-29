@@ -1,6 +1,7 @@
 // Tab strip for the terminal workspace (spec 3.1 / 5.2): the console is always
 // present and cannot be closed; PTY shells are closable; "+" opens another
 // shell until MAX_SHELLS is reached. Selection lives in the kernel controller.
+import { useI18n } from "../i18n/I18nContext";
 import { MAX_SHELLS } from "../runtime/kernelController";
 
 export interface TerminalTabInfo {
@@ -29,10 +30,11 @@ export default function TerminalTabs({
   onClose,
   onNewShell,
 }: TerminalTabsProps) {
+  const { t } = useI18n();
   const shellCount = tabs.filter((tab) => tab.kind === "shell").length;
 
   return (
-    <div className="terminal-tabs" role="tablist" aria-label="Terminal tabs">
+    <div className="terminal-tabs" role="tablist" aria-label={t("terminal.tabsAria")}>
       {tabs.map((tab) => {
         const active = tab.id === activeTab;
         return (
@@ -46,23 +48,27 @@ export default function TerminalTabs({
               className="tab-label"
               title={
                 tab.kind === "console"
-                  ? "Kernel console (cannot be closed)"
-                  : `PTY shell ${tab.label.replace(/^Shell /, "")}`
+                  ? t("terminal.consoleTitle")
+                  : t("terminal.ptyTitle", { label: tab.label })
               }
               onClick={() => onSelect(tab.id)}
             >
               <span className="tab-mark" aria-hidden="true" />
               <span className="tab-label-text">{tab.label}</span>
               {tab.status === "opening" ? (
-                <span className="tab-spinner" role="img" aria-label="opening" />
+                <span
+                  className="tab-spinner"
+                  role="img"
+                  aria-label={t("terminal.opening")}
+                />
               ) : null}
             </button>
             {tab.kind === "shell" ? (
               <button
                 type="button"
                 className="tab-close"
-                aria-label={`Close ${tab.label}`}
-                title={`Close ${tab.label} (SIGHUP)`}
+                aria-label={t("terminal.closeTab", { label: tab.label })}
+                title={t("terminal.closeTabTitle", { label: tab.label })}
                 onClick={(event) => {
                   event.stopPropagation();
                   onClose(tab.id);
@@ -79,18 +85,21 @@ export default function TerminalTabs({
         className="tab-new"
         onClick={onNewShell}
         disabled={!canOpenShell}
-        aria-label="New shell"
+        aria-label={t("terminal.newShellAria")}
         title={
           canOpenShell
-            ? `Open a new PTY shell (up to ${MAX_SHELLS})`
-            : `Shell limit reached (${MAX_SHELLS}) or the VM is not running.`
+            ? t("terminal.newShellTitle", { max: MAX_SHELLS })
+            : t("terminal.newShellLimitTitle", { max: MAX_SHELLS })
         }
       >
         +
       </button>
       {shellCount >= MAX_SHELLS ? (
-        <span className="tag tag-warn" title={`At most ${MAX_SHELLS} shells can be open at once.`}>
-          shell limit
+        <span
+          className="tag tag-warn"
+          title={t("terminal.shellLimitTitle", { max: MAX_SHELLS })}
+        >
+          {t("terminal.shellLimit")}
         </span>
       ) : null}
     </div>

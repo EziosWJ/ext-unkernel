@@ -2,6 +2,7 @@
 // (spec 5.1). Built-in images are relative URLs so they resolve under
 // /extensions/de.jianwang.unkernel/web/ in every host.
 import type { CustomDistro } from "./preferences";
+import { t } from "../i18n/translate";
 
 export interface DistroEntry {
   id: string;
@@ -21,22 +22,19 @@ export const BUILTIN_DISTROS: readonly DistroEntry[] = [
     name: "Alpine Linux",
     url: "./distros/alpine.erofs",
     builtin: true,
-    description: "Built-in Alpine 3.24 aarch64 (~4 MiB, Range-loaded)",
   },
   {
     id: "none",
     name: "Base Shell (BusyBox)",
     url: null,
     builtin: true,
-    description: "Built-in initramfs shell, zero extra download",
   },
 ];
 
 /** "Serve it from ..." trailer used by every probe failure. */
-const RANGE_CORS_HELP =
-  "Serve it from a CORS-enabled host that supports HTTP Range and answers 206 Partial Content, " +
-  "with Access-Control-Allow-Origin for this page and Access-Control-Expose-Headers: " +
-  "Content-Range, ETag, Last-Modified.";
+function rangeCorsHelp(): string {
+  return t("errors.distro.rangeHelp");
+}
 
 /** Merge built-in distros with user entries; built-in ids win and duplicates are dropped. */
 export function listDistros(customDistros: readonly CustomDistro[] = []): DistroEntry[] {
@@ -100,7 +98,7 @@ function discardBody(response: Response): void {
 export async function probeRemoteDistro(url: string): Promise<DistroProbeResult> {
   const target = typeof url === "string" ? url.trim() : "";
   if (!target) {
-    return { ok: false, error: "Enter the URL of an .erofs or .ext4 image first." };
+    return { ok: false, error: t("errors.distro.urlRequired") };
   }
 
   let response: Response;
@@ -113,11 +111,7 @@ export async function probeRemoteDistro(url: string): Promise<DistroProbeResult>
     const detail = error instanceof Error ? error.message : String(error);
     return {
       ok: false,
-      error:
-        `Could not fetch "${target}": ${detail}. ` +
-        "If the server is reachable it probably blocks this page by CORS: it must send " +
-        "Access-Control-Allow-Origin for this page and Access-Control-Expose-Headers: " +
-        "Content-Range, ETag, Last-Modified.",
+      error: t("errors.distro.fetchFailed", { url: target, detail }),
     };
   }
 
@@ -126,15 +120,18 @@ export async function probeRemoteDistro(url: string): Promise<DistroProbeResult>
     if (response.status === 200) {
       return {
         ok: false,
-        error:
-          `"${target}" answered HTTP 200 instead of 206 Partial Content, so the server ignores ` +
-          `HTTP Range requests and the image cannot be streamed. ${RANGE_CORS_HELP}`,
+        error: t("errors.distro.http200", { url: target, help: rangeCorsHelp() }),
       };
     }
     const statusText = response.statusText ? ` ${response.statusText}` : "";
     return {
       ok: false,
-      error: `"${target}" answered HTTP ${response.status}${statusText}; expected 206 Partial Content. ${RANGE_CORS_HELP}`,
+      error: t("errors.distro.httpStatus", {
+        url: target,
+        status: response.status,
+        statusText,
+        help: rangeCorsHelp(),
+      }),
     };
   }
 
@@ -143,10 +140,7 @@ export async function probeRemoteDistro(url: string): Promise<DistroProbeResult>
     discardBody(response);
     return {
       ok: false,
-      error:
-        "The 206 response did not expose a Content-Range header, so the image size is unknown. " +
-        "Add \"Content-Range\" to Access-Control-Expose-Headers (next to ETag and Last-Modified) " +
-        "in the server's CORS configuration.",
+      error: t("errors.distro.missingContentRange"),
     };
   }
 
@@ -156,9 +150,10 @@ export async function probeRemoteDistro(url: string): Promise<DistroProbeResult>
     discardBody(response);
     return {
       ok: false,
-      error:
-        `The Content-Range header "${contentRange}" does not end in "/<total size>", so the image size ` +
-        `cannot be read. ${RANGE_CORS_HELP}`,
+      error: t("errors.distro.badContentRange", {
+        header: contentRange,
+        help: rangeCorsHelp(),
+      }),
     };
   }
 

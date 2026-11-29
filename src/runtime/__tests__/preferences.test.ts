@@ -45,6 +45,7 @@ describe("preferences defaults", () => {
       persistData: true,
       wispUrl: "",
       terminalFontSize: DEFAULT_TERMINAL_FONT_SIZE,
+      language: "auto",
     });
   });
 
@@ -70,6 +71,7 @@ describe("preferences sanitization", () => {
       persistData: "yes",
       wispUrl: "  wss://wisp.example.com/  ",
       terminalFontSize: 100,
+      language: "fr",
     });
 
     expect(clean.selectedDistroId).toBe("alpine");
@@ -80,6 +82,16 @@ describe("preferences sanitization", () => {
     expect(clean.persistData).toBe(true);
     expect(clean.wispUrl).toBe("wss://wisp.example.com/");
     expect(clean.terminalFontSize).toBe(24);
+    expect(clean.language).toBe("auto");
+  });
+
+  it("accepts every documented language preference and defaults an absent one to auto", () => {
+    expect(sanitizePreferences({ language: "zh-CN" }).language).toBe("zh-CN");
+    expect(sanitizePreferences({ language: "en" }).language).toBe("en");
+    expect(sanitizePreferences({ language: "auto" }).language).toBe("auto");
+    expect(sanitizePreferences({}).language).toBe("auto");
+    expect(sanitizePreferences({ language: 42 }).language).toBe("auto");
+    expect(sanitizePreferences({ language: "ZH-cn" }).language).toBe("auto");
   });
 
   it("keeps null/auto memory and clamps a too-small font size up", () => {
@@ -107,6 +119,7 @@ describe("preferences persistence", () => {
       persistData: false,
       wispUrl: "wss://wisp.example.com/",
       terminalFontSize: 15,
+      language: "zh-CN",
     });
 
     expect(localStorage.getItem(PREFERENCE_STORAGE_KEY)).toBe(JSON.stringify(saved));
@@ -121,6 +134,29 @@ describe("preferences persistence", () => {
 
     localStorage.setItem(PREFERENCE_STORAGE_KEY, JSON.stringify({ selectedDistroId: 42 }));
     expect(loadPreferences().selectedDistroId).toBe("alpine");
+    expect(loadPreferences().language).toBe("auto");
+  });
+
+  it("loads a legacy preference object without a language field as auto", () => {
+    localStorage.setItem(
+      PREFERENCE_STORAGE_KEY,
+      JSON.stringify({
+        selectedDistroId: "none",
+        customDistros: [],
+        memoryMiB: null,
+        persistData: false,
+        wispUrl: "",
+        terminalFontSize: 12,
+      }),
+    );
+
+    const loaded = loadPreferences();
+    expect(loaded).toMatchObject({
+      selectedDistroId: "none",
+      persistData: false,
+      terminalFontSize: 12,
+      language: "auto",
+    });
   });
 
   it("reset removes the stored entry and returns defaults", () => {

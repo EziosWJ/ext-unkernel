@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import type { WTerm } from "@wterm/dom";
 import type { WorkerKernel } from "unkernel/web";
+import { useI18n } from "../i18n/I18nContext";
 import type { KernelController } from "../runtime/kernelController";
 import { uploadFile } from "../runtime/files";
 import type { TerminalTabInfo } from "./TerminalTabs";
@@ -63,6 +64,7 @@ interface TerminalPaneProps {
 }
 
 function TerminalPane({ controller, tab, active, fontSize, onActiveSize, onError }: TerminalPaneProps) {
+  const { t } = useI18n();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<WTerm | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -75,6 +77,8 @@ function TerminalPane({ controller, tab, active, fontSize, onActiveSize, onError
   onErrorRef.current = onError;
   const fontSizeRef = useRef(fontSize);
   fontSizeRef.current = fontSize;
+  const tRef = useRef(t);
+  tRef.current = t;
 
   const isShell = tab.kind === "shell";
   const tabId = tab.id;
@@ -170,7 +174,9 @@ function TerminalPane({ controller, tab, active, fontSize, onActiveSize, onError
         if (disposed) return;
         const message = errorMessage(err);
         setError(message);
-        onErrorRef.current?.(`${tab.label}: terminal failed to start: ${message}`);
+        onErrorRef.current?.(
+          tRef.current("terminal.toastFailed", { label: tab.label, detail: message }),
+        );
       }
     })();
 
@@ -221,10 +227,16 @@ function TerminalPane({ controller, tab, active, fontSize, onActiveSize, onError
         ref={hostRef}
         className="terminal-host"
         style={fontVariables(fontSize)}
-        aria-label={isShell ? `${tab.label} terminal` : "Kernel console terminal"}
+        aria-label={
+          isShell
+            ? t("terminal.paneAriaShell", { label: tab.label })
+            : t("terminal.paneAriaConsole")
+        }
       />
       {error ? (
-        <div className="terminal-error" role="alert">{`Terminal failed to start.\n${error}`}</div>
+        <div className="terminal-error" role="alert">
+          {t("terminal.failedToStart", { detail: error })}
+        </div>
       ) : null}
     </div>
   );
@@ -239,6 +251,7 @@ export default function TerminalView({
   onActiveSize,
   onToast,
 }: TerminalViewProps) {
+  const { t } = useI18n();
   const [dragging, setDragging] = useState(false);
   const [upload, setUpload] = useState<UploadProgress | null>(null);
   const dragDepth = useRef(0);
@@ -274,11 +287,11 @@ export default function TerminalView({
     const files = Array.from(event.dataTransfer?.files ?? []);
     if (files.length === 0) return;
     if (!vm) {
-      onToastRef.current("Start the Linux VM before uploading files.", "error");
+      onToastRef.current(t("terminal.uploadNeedsVm"), "error");
       return;
     }
     if (uploading.current) {
-      onToastRef.current("An upload is already in progress; wait for it to finish.", "info");
+      onToastRef.current(t("terminal.uploadInProgress"), "info");
       return;
     }
 
@@ -306,9 +319,15 @@ export default function TerminalView({
                 }
               },
             });
-            onToastRef.current(`Uploaded ${file.name} → ${path}`, "success");
+            onToastRef.current(
+              t("terminal.uploaded", { name: file.name, path }),
+              "success",
+            );
           } catch (err) {
-            onToastRef.current(`Upload failed: ${errorMessage(err)}`, "error");
+            onToastRef.current(
+              t("terminal.uploadFailed", { detail: errorMessage(err) }),
+              "error",
+            );
           }
         }
       } finally {
@@ -348,10 +367,8 @@ export default function TerminalView({
 
       {dragging ? (
         <div className="drop-overlay" aria-hidden="true">
-          <div className="drop-overlay-title">Drop files to upload</div>
-          <div className="drop-overlay-hint">
-            Streamed into <code>~/Downloads</code> in the guest; existing files are never replaced.
-          </div>
+          <div className="drop-overlay-title">{t("terminal.dropTitle")}</div>
+          <div className="drop-overlay-hint">{t("terminal.dropHint")}</div>
         </div>
       ) : null}
 
@@ -362,7 +379,9 @@ export default function TerminalView({
               {upload.name}
             </span>
             <span className="upload-panel-count">
-              {upload.count > 1 ? `${upload.index}/${upload.count}` : "uploading"}
+              {upload.count > 1
+                ? `${upload.index}/${upload.count}`
+                : t("terminal.uploading")}
             </span>
           </div>
           <div
@@ -371,6 +390,7 @@ export default function TerminalView({
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={percent}
+            aria-label={t("terminal.uploadAria")}
           >
             <div className="upload-panel-fill" style={{ width: `${percent}%` }} />
           </div>

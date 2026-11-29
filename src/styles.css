@@ -613,7 +613,13 @@ input {
   --term-color-14: #83e6e1;
   --term-color-15: #f2f6fa;
   --term-font-family: var(--font-mono);
+  /* WTerm is its own scroll container: typing scrolls to element.scrollHeight
+     while the renderer restores a computed integer maxScrollTop. A fractional
+     element height lets those two targets differ by a sub-pixel amount, so in
+     Firefox every keystroke alternates the viewport between them (the screen
+     jitters). A whole-pixel height keeps both targets identical. */
   height: 100%;
+  height: round(down, 100%, 1px);
   padding: 10px 13px;
   border-radius: 0;
   box-shadow: none;
@@ -1089,11 +1095,6 @@ input {
   overflow-wrap: anywhere;
   scrollbar-color: #39424f #0b0d10;
   scrollbar-width: thin;
-}
-
-.boot-log:empty::before {
-  content: "Waiting for host output…";
-  color: var(--text-faint);
 }
 
 .boot-log-label {

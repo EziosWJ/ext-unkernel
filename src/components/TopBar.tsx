@@ -1,6 +1,9 @@
 // The app's single command surface (spec 3.1): distro selection, the kernel
 // lifecycle, shell/file/storage/settings actions and the status badge.
 // Every handler is owned by App; this component only derives enabled states.
+import { distroDescription } from "../i18n/distroText";
+import { useI18n } from "../i18n/I18nContext";
+import type { MessageKey } from "../i18n/translate";
 import type { DistroEntry } from "../runtime/distros";
 import { MAX_SHELLS, type KernelSnapshotState } from "../runtime/kernelController";
 
@@ -26,20 +29,16 @@ export interface TopBarProps {
   onOpenDialog(kind: DialogKind): void;
 }
 
-const STATUS_LABELS: Record<KernelSnapshotState["status"], string> = {
-  idle: "Idle",
-  preflight: "Checking",
-  booting: "Booting",
-  running: "Running",
-  stopping: "Stopping",
-  stopped: "Stopped",
-  error: "Error",
-  unsupported: "Unsupported",
+const STATUS_KEYS: Record<KernelSnapshotState["status"], MessageKey> = {
+  idle: "status.idle",
+  preflight: "status.preflight",
+  booting: "status.booting",
+  running: "status.running",
+  stopping: "status.stopping",
+  stopped: "status.stopped",
+  error: "status.error",
+  unsupported: "status.unsupported",
 };
-
-export function statusLabel(status: KernelSnapshotState["status"]): string {
-  return STATUS_LABELS[status];
-}
 
 export default function TopBar({
   snapshot,
@@ -56,6 +55,7 @@ export default function TopBar({
   onNewShell,
   onOpenDialog,
 }: TopBarProps) {
+  const { t } = useI18n();
   const status = snapshot.status;
   const busy = status === "preflight" || status === "booting" || status === "stopping";
   const distroLocked = busy || status === "running";
@@ -70,49 +70,49 @@ export default function TopBar({
   switch (status) {
     case "preflight":
     case "booting":
-      primaryLabel = "Cancel";
+      primaryLabel = t("topbar.cancel");
       primaryAction = onCancelBoot;
-      primaryTitle = "Abort this boot; nothing keeps running.";
+      primaryTitle = t("topbar.cancelTitle");
       break;
     case "stopping":
-      primaryLabel = "Stopping…";
+      primaryLabel = t("topbar.stopping");
       primaryAction = () => {};
       primaryDisabled = true;
-      primaryTitle = "Waiting for the guest to exit.";
+      primaryTitle = t("topbar.stoppingTitle");
       break;
     case "running":
-      primaryLabel = "Restart";
+      primaryLabel = t("topbar.restart");
       primaryAction = onRestart;
-      primaryTitle = "Power off cleanly, then boot the selected distro again.";
+      primaryTitle = t("topbar.restartRunningTitle");
       break;
     case "stopped":
     case "error":
-      primaryLabel = "Restart";
+      primaryLabel = t("topbar.restart");
       primaryAction = onBoot;
-      primaryTitle = "Boot the selected distro again.";
+      primaryTitle = t("topbar.restartStoppedTitle");
       break;
     case "unsupported":
-      primaryLabel = "Retry boot";
+      primaryLabel = t("topbar.retryBoot");
       primaryAction = onBoot;
-      primaryTitle = "Check browser support again (nothing is downloaded before the check passes).";
+      primaryTitle = t("topbar.retryBootTitle");
       break;
     default:
-      primaryLabel = "Boot Linux";
+      primaryLabel = t("topbar.boot");
       primaryAction = onBoot;
-      primaryTitle = "Download the kernel and distro on demand, then boot Linux.";
+      primaryTitle = t("topbar.bootTitle");
       break;
   }
 
   return (
     <header className="topbar">
-      <div className="brand" title="Unkernel Linux — in-browser Linux VM">
+      <div className="brand" title={t("topbar.brandTitle")}>
         <span className="brand-mark" aria-hidden="true" />
         <span className="brand-name">Unkernel Linux</span>
       </div>
 
       <div className="topbar-group">
         <label className="field">
-          <span className="field-label">Distro</span>
+          <span className="field-label">{t("topbar.distro")}</span>
           <select
             className="select"
             value={selectedDistroId}
@@ -120,21 +120,25 @@ export default function TopBar({
             onChange={(event) => onSelectDistro(event.target.value)}
             title={
               distroLocked
-                ? "Stop the instance before changing the distro."
-                : "Choose the image the next boot loads."
+                ? t("topbar.distroLockedTitle")
+                : t("topbar.distroChooseTitle")
             }
-            aria-label="Linux distro"
+            aria-label={t("topbar.distroAria")}
           >
             {distros.map((distro) => (
-              <option key={distro.id} value={distro.id} title={distro.description ?? ""}>
+              <option
+                key={distro.id}
+                value={distro.id}
+                title={distroDescription(distro, t) ?? ""}
+              >
                 {distro.name}
-                {distro.builtin ? "" : " (remote)"}
+                {distro.builtin ? "" : t("topbar.remoteSuffix")}
               </option>
             ))}
           </select>
         </label>
 
-        <div className="button-row" role="group" aria-label="Kernel lifecycle">
+        <div className="button-row" role="group" aria-label={t("topbar.lifecycleGroup")}>
           <button
             type="button"
             className="btn btn-primary"
@@ -151,11 +155,11 @@ export default function TopBar({
             disabled={status !== "running"}
             title={
               status === "running"
-                ? "Run the guest's poweroff and wait up to 8 s for a clean exit."
-                : "Available while the guest is running."
+                ? t("topbar.safePoweroffTitleRunning")
+                : t("topbar.safePoweroffTitleIdle")
             }
           >
-            Safe poweroff
+            {t("topbar.safePoweroff")}
           </button>
           <button
             type="button"
@@ -167,9 +171,9 @@ export default function TopBar({
               status !== "preflight" &&
               status !== "stopping"
             }
-            title="Last-resort stop: one short sync, then terminate the worker."
+            title={t("topbar.forceStopTitle")}
           >
-            Force stop
+            {t("topbar.forceStop")}
           </button>
           <button
             type="button"
@@ -177,19 +181,17 @@ export default function TopBar({
             onClick={onSync}
             disabled={status !== "running" || syncing}
             title={
-              status === "running"
-                ? "Ask the guest to flush its file systems and persistent disks."
-                : "Available while the guest is running."
+              status === "running" ? t("topbar.syncTitleRunning") : t("topbar.syncTitleIdle")
             }
           >
-            {syncing ? "Syncing…" : "Sync"}
+            {syncing ? t("topbar.syncing") : t("topbar.sync")}
           </button>
         </div>
       </div>
 
       <div className="topbar-spacer" aria-hidden="true" />
 
-      <div className="button-row" role="group" aria-label="Workspace actions">
+      <div className="button-row" role="group" aria-label={t("topbar.workspaceGroup")}>
         <button
           type="button"
           className="btn btn-accent"
@@ -197,13 +199,13 @@ export default function TopBar({
           disabled={!canOpenShell}
           title={
             status !== "running"
-              ? "Start the Linux VM before opening a shell."
+              ? t("topbar.newShellTitleIdle")
               : shellLimitReached
-                ? `At most ${MAX_SHELLS} shells can be open at once; close one first.`
-                : "Open a new PTY shell tab."
+                ? t("topbar.newShellTitleLimit", { max: MAX_SHELLS })
+                : t("topbar.newShellTitle")
           }
         >
-          + New shell
+          {t("topbar.newShell")}
         </button>
         <button
           type="button"
@@ -211,38 +213,36 @@ export default function TopBar({
           onClick={() => onOpenDialog("files")}
           disabled={status !== "running"}
           title={
-            status === "running"
-              ? "Browse the guest's directories, download and upload files."
-              : "Start the Linux VM before browsing its files."
+            status === "running" ? t("topbar.filesTitleRunning") : t("topbar.filesTitleIdle")
           }
         >
-          Files
+          {t("topbar.files")}
         </button>
         <button
           type="button"
           className="btn"
           onClick={() => onOpenDialog("storage")}
-          title="Inspect local storage, sync, export, import or reset the data disk."
+          title={t("topbar.storageTitle")}
         >
-          Storage
+          {t("topbar.storage")}
         </button>
         <button
           type="button"
           className="btn"
           onClick={() => onOpenDialog("settings")}
-          title="Image URLs, memory, Wisp networking, terminal font and diagnostics."
+          title={t("topbar.settingsTitle")}
         >
-          Settings
+          {t("topbar.settings")}
         </button>
       </div>
 
       <span
         className={`status-badge status-${status}${busy ? " is-busy" : ""}`}
-        title={snapshot.detail}
+        title={status === "idle" ? t("kernel.initialDetail") : snapshot.detail}
         aria-live="polite"
       >
         <span className="status-dot" aria-hidden="true" />
-        {statusLabel(status)}
+        {t(STATUS_KEYS[status])}
       </span>
     </header>
   );

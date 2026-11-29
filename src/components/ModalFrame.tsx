@@ -2,6 +2,7 @@
 // body and an optional footer. Escape and focus-return stay in App; this frame
 // only stops backdrop clicks from leaking into the app behind it.
 import type { ReactNode } from "react";
+import { useI18n } from "../i18n/I18nContext";
 
 export type ModalSize = "md" | "lg" | "xl";
 
@@ -25,6 +26,7 @@ export default function ModalFrame({
   footer,
   onClose,
 }: ModalFrameProps) {
+  const { t } = useI18n();
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
@@ -41,7 +43,12 @@ export default function ModalFrame({
             </h2>
             {subtitle ? <p className="modal-subtitle">{subtitle}</p> : null}
           </div>
-          <button type="button" className="modal-close" aria-label="Close dialog" onClick={onClose}>
+          <button
+            type="button"
+            className="modal-close"
+            aria-label={t("common.closeDialog")}
+            onClick={onClose}
+          >
             ×
           </button>
         </div>

@@ -3,6 +3,8 @@
 // and import/reset with an explicit inline confirmation. Import, reset and
 // export-from-storage only run while no guest owns the disk.
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useI18n } from "../i18n/I18nContext";
+import type { TFunction } from "../i18n/translate";
 import { kernelController, type KernelSnapshotState } from "../runtime/kernelController";
 import type { Preferences } from "../runtime/preferences";
 import {
@@ -43,59 +45,55 @@ function formatBytes(bytes: number | undefined | null): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
 }
 
-function describeDiskMode(snapshot: KernelSnapshotState, preferences: Preferences): DiskMode {
+function describeDiskMode(
+  snapshot: KernelSnapshotState,
+  preferences: Preferences,
+  t: TFunction,
+): DiskMode {
   const dataDisk = snapshot.disks.find((disk) => disk.kind === "data");
   if (dataDisk) {
     if (dataDisk.mode === "snapshot") {
       return {
-        label: "Snapshot (memory only)",
+        label: t("storage.mode.snapshot.label"),
         tone: "tag-warn",
-        detail:
-          "Writes to /data stay in this instance's memory and are lost when it stops. " +
-          "Another tab holds the one-tab disk lock, or the lock could not be acquired, so the " +
-          "shared IndexedDB disk was not opened for writing.",
+        detail: t("storage.mode.snapshot.detail"),
       };
     }
     if (dataDisk.mode === "persistent") {
       return {
-        label: "Persistent",
+        label: t("storage.mode.persistent.label"),
         tone: "tag-good",
-        detail:
-          "Writes to /data are saved in the browser's IndexedDB (database kwdisk:kwdata-v1) and " +
-          "survive reloads and restarts. Sync flushes the guest's file systems into it.",
+        detail: t("storage.mode.persistent.detail"),
       };
     }
     return {
-      label: "Attached",
+      label: t("storage.mode.attached.label"),
       tone: "",
-      detail: "A /data disk is attached, but its persistence mode is not reported yet.",
+      detail: t("storage.mode.attached.detail"),
     };
   }
   if (preferences.persistData) {
     return {
-      label: "Persistent",
+      label: t("storage.mode.persistent.label"),
       tone: "tag-good",
-      detail:
-        "The IndexedDB /data disk is enabled. No instance is running, so the disk is closed and " +
-        "opens again at the next boot.",
+      detail: t("storage.mode.enabled.detail"),
     };
   }
   return {
-    label: "Disabled",
+    label: t("storage.mode.disabled.label"),
     tone: "tag-warn",
-    detail:
-      "Temporary mode: no /data disk is attached, so anything written inside the guest disappears " +
-      "when it stops. Enable Persist /data in Settings before the next boot to keep changes.",
+    detail: t("storage.mode.disabled.detail"),
   };
 }
 
-function persistedLabel(storage: StorageState | null): string {
-  if (!storage) return "Reading…";
-  if (storage.persisted === undefined) return "Unavailable";
-  return storage.persisted ? "Yes" : "No";
+function persistedLabel(storage: StorageState | null, t: TFunction): string {
+  if (!storage) return t("storage.persisted.reading");
+  if (storage.persisted === undefined) return t("storage.persisted.unavailable");
+  return storage.persisted ? t("common.yes") : t("common.no");
 }
 
 export default function StorageDialog({ snapshot, preferences, onClose }: StorageDialogProps) {
+  const { t } = useI18n();
   const [storage, setStorage] = useState<StorageState | null>(null);
   const [storageBusy, setStorageBusy] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -126,27 +124,30 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
         if (next.persisted === undefined) {
           setMessage({
             tone: "bad",
-            text: "This browser has no navigator.storage.persist(), so persistence cannot be requested here.",
+            text: t("storage.msg.persistUnsupported"),
           });
         } else if (next.persisted) {
           setMessage({
             tone: "good",
-            text: "Persistent storage granted: the data disk is exempt from best-effort eviction.",
+            text: t("storage.msg.persistGranted"),
           });
         } else {
           setMessage({
             tone: "bad",
-            text: "The browser declined persistent storage; the data disk may be evicted under storage pressure.",
+            text: t("storage.msg.persistDeclined"),
           });
         }
       }
     } catch (error) {
       setStorage({});
-      setMessage({ tone: "bad", text: `Could not read storage state: ${errorMessage(error)}` });
+      setMessage({
+        tone: "bad",
+        text: t("storage.msg.storageReadFailed", { detail: errorMessage(error) }),
+      });
     } finally {
       setStorageBusy(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void refreshStorage(false);
@@ -162,15 +163,18 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
         ok
           ? {
               tone: "good",
-              text: "Guest file systems flushed: everything committed to /data reached persistent storage.",
+              text: t("storage.msg.syncOk"),
             }
           : {
               tone: "bad",
-              text: "The guest did not confirm a flush. Wait a moment and sync again before closing the window.",
+              text: t("storage.msg.syncNoConfirm"),
             },
       );
     } catch (error) {
-      setMessage({ tone: "bad", text: `Sync failed: ${errorMessage(error)}` });
+      setMessage({
+        tone: "bad",
+        text: t("storage.msg.syncFailed", { detail: errorMessage(error) }),
+      });
     } finally {
       setSyncing(false);
     }
@@ -187,11 +191,18 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
         : await exportStoppedDataDisk();
       setMessage({
         tone: "good",
-        text: `Exported ${result.name} (${formatBytes(result.bytes)}, ${result.blocks} blocks). Keep it to restore the disk later.`,
+        text: t("storage.msg.exported", {
+          name: result.name,
+          size: formatBytes(result.bytes),
+          blocks: result.blocks,
+        }),
       });
       await refreshStorage(false);
     } catch (error) {
-      setMessage({ tone: "bad", text: `Export failed: ${errorMessage(error)}` });
+      setMessage({
+        tone: "bad",
+        text: t("storage.msg.exportFailed", { detail: errorMessage(error) }),
+      });
     } finally {
       transferRef.current = false;
       setExporting(false);
@@ -211,7 +222,7 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
     const file = pendingImport;
     if (!file || transferRef.current) return;
     if (!canTouchStoredDisk) {
-      setMessage({ tone: "bad", text: "Stop the VM first: importing replaces the stored disk and needs it closed." });
+      setMessage({ tone: "bad", text: t("storage.msg.importStopped") });
       return;
     }
     transferRef.current = true;
@@ -222,15 +233,22 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
       setPendingImport(null);
       setMessage({
         tone: "good",
-        text: `Imported ${file.name}: ${formatBytes(result.size)}, ${result.blocks} blocks. ${
+        text: `${t("storage.msg.imported", {
+          name: file.name,
+          size: formatBytes(result.size),
+          blocks: result.blocks,
+        })} ${
           preferences.persistData
-            ? "The next boot starts from this disk."
-            : "Enable Persist /data in Settings before the next boot to actually use it."
+            ? t("storage.msg.importedPersist")
+            : t("storage.msg.importedTemporary")
         }`,
       });
       await refreshStorage(false);
     } catch (error) {
-      setMessage({ tone: "bad", text: `Import failed: ${errorMessage(error)}` });
+      setMessage({
+        tone: "bad",
+        text: t("storage.msg.importFailed", { detail: errorMessage(error) }),
+      });
     } finally {
       transferRef.current = false;
       setTransferBusy(false);
@@ -240,7 +258,7 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
   const confirmReset = async () => {
     if (transferRef.current) return;
     if (!canTouchStoredDisk) {
-      setMessage({ tone: "bad", text: "Stop the VM first: resetting the disk needs it closed." });
+      setMessage({ tone: "bad", text: t("storage.msg.resetStopped") });
       return;
     }
     transferRef.current = true;
@@ -251,39 +269,42 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
       setPendingReset(false);
       setMessage({
         tone: "good",
-        text: "The stored data disk was reset. The next boot starts again from the bundled template.",
+        text: t("storage.msg.resetDone"),
       });
       await refreshStorage(false);
     } catch (error) {
-      setMessage({ tone: "bad", text: `Reset failed: ${errorMessage(error)}` });
+      setMessage({
+        tone: "bad",
+        text: t("storage.msg.resetFailed", { detail: errorMessage(error) }),
+      });
     } finally {
       transferRef.current = false;
       setTransferBusy(false);
     }
   };
 
-  const mode = describeDiskMode(snapshot, preferences);
+  const mode = describeDiskMode(snapshot, preferences, t);
   const dataDisk = snapshot.disks.find((disk) => disk.kind === "data");
   const stoppedHint = canTouchStoredDisk
     ? null
     : shuttingDown
-      ? "Stop the VM first — the guest is still shutting down."
+      ? t("storage.backup.stoppedShuttingDown")
       : booting
-        ? "Stop the VM first — a boot is in progress."
-        : "Stop the VM first — a running guest owns the disk.";
+        ? t("storage.backup.stoppedBooting")
+        : t("storage.backup.stoppedRunning");
 
   return (
     <ModalFrame
       id="dialog-storage-title"
-      title="Data disk & storage"
-      subtitle="The writable /data disk lives in this browser's IndexedDB — no host storage is touched."
+      title={t("storage.title")}
+      subtitle={t("storage.subtitle")}
       size="lg"
       onClose={onClose}
       footer={
         <>
-          <span className="modal-foot-note">Close other plugin tabs before import, reset or export.</span>
+          <span className="modal-foot-note">{t("storage.footNote")}</span>
           <button type="button" className="btn" onClick={onClose}>
-            Close
+            {t("common.close")}
           </button>
         </>
       }
@@ -306,7 +327,7 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
       <section className="dialog-section" aria-labelledby="storage-quota-title">
         <div className="dialog-section-head">
           <h3 className="dialog-section-title" id="storage-quota-title">
-            Browser storage
+            {t("storage.quota.title")}
           </h3>
           <button
             type="button"
@@ -314,32 +335,32 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
             disabled={storageBusy}
             onClick={() => void refreshStorage(false)}
           >
-            {storageBusy ? "Reading…" : "Refresh estimate"}
+            {storageBusy ? t("storage.quota.reading") : t("storage.quota.refresh")}
           </button>
         </div>
 
         <div className="stat-grid">
           <div className="stat-card">
-            <span className="stat-label">Usage</span>
+            <span className="stat-label">{t("storage.quota.usage")}</span>
             <span className="stat-value">{storage ? formatBytes(storage.usage) : "…"}</span>
-            <span className="stat-detail">origin-wide, including the data disk</span>
+            <span className="stat-detail">{t("storage.quota.usageDetail")}</span>
           </div>
           <div className="stat-card">
-            <span className="stat-label">Quota</span>
+            <span className="stat-label">{t("storage.quota.quota")}</span>
             <span className="stat-value">{storage ? formatBytes(storage.quota) : "…"}</span>
-            <span className="stat-detail">browser allowance for this origin</span>
+            <span className="stat-detail">{t("storage.quota.quotaDetail")}</span>
           </div>
           <div className="stat-card">
-            <span className="stat-label">Persisted</span>
-            <span className="stat-value">{persistedLabel(storage)}</span>
+            <span className="stat-label">{t("storage.quota.persisted")}</span>
+            <span className="stat-value">{persistedLabel(storage, t)}</span>
             <span className="stat-detail">
               {storage === null
-                ? "reading the estimate…"
+                ? t("storage.quota.persistedDetailReading")
                 : storage.persisted === true
-                  ? "exempt from best-effort eviction"
+                  ? t("storage.quota.persistedDetailGranted")
                   : storage.persisted === undefined
-                    ? "navigator.storage is unavailable"
-                    : "may be evicted under pressure"}
+                    ? t("storage.quota.persistedDetailUnavailable")
+                    : t("storage.quota.persistedDetailEvictable")}
             </span>
           </div>
         </div>
@@ -352,33 +373,32 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
             onClick={() => void refreshStorage(true)}
             title={
               storage?.persisted === true
-                ? "This origin is already persistent."
+                ? t("storage.quota.requestAlready")
                 : storageUnavailable
-                  ? "This browser does not expose navigator.storage.persist()."
-                  : "Ask the browser to keep this origin's data without eviction."
+                  ? t("storage.quota.requestUnsupported")
+                  : t("storage.quota.requestTitle")
             }
           >
-            Request persistent storage
+            {t("storage.quota.request")}
           </button>
         </div>
-        <p className="dialog-hint">
-          Persistence is a hint to the browser, not a guarantee. In private windows IndexedDB can
-          be disabled entirely, and the guest then runs without a writable /data disk.
-        </p>
+        <p className="dialog-hint">{t("storage.quota.hint")}</p>
       </section>
 
       <section className="dialog-section" aria-labelledby="storage-disk-title">
         <h3 className="dialog-section-title" id="storage-disk-title">
-          Runtime disk mode
+          {t("storage.disk.title")}
         </h3>
         <div className="mode-line">
           <span className={`tag ${mode.tone}`.trim()}>{mode.label}</span>
           <span className="disk-meta">
             {dataDisk
-              ? `disk ${dataDisk.index} · ${formatBytes(dataDisk.sizeBytes)} · ${
-                  dataDisk.overlayBlocks ?? 0
-                } overlay blocks`
-              : "no /data disk attached"}
+              ? t("storage.disk.meta", {
+                  index: dataDisk.index,
+                  size: formatBytes(dataDisk.sizeBytes),
+                  blocks: dataDisk.overlayBlocks ?? 0,
+                })
+              : t("storage.disk.none")}
           </span>
         </div>
         <p className="dialog-hint">{mode.detail}</p>
@@ -396,25 +416,23 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
             onClick={() => void handleSync()}
             title={
               running
-                ? "Flush the guest's file systems and persistent disks."
-                : "Available while the VM runs."
+                ? t("storage.disk.syncTitleRunning")
+                : t("storage.disk.syncTitleIdle")
             }
           >
-            {syncing ? "Syncing…" : "Manual sync"}
+            {syncing ? t("storage.disk.syncing") : t("storage.disk.sync")}
           </button>
-          {!running ? <span className="dialog-hint">Sync is available while the VM runs.</span> : null}
+          {!running ? (
+            <span className="dialog-hint">{t("storage.disk.syncNotRunning")}</span>
+          ) : null}
         </div>
       </section>
 
       <section className="dialog-section" aria-labelledby="storage-backup-title">
         <h3 className="dialog-section-title" id="storage-backup-title">
-          Backup & restore
+          {t("storage.backup.title")}
         </h3>
-        <p className="dialog-hint">
-          A backup is a <code>.kwsparse.gz</code> sparse archive of the whole /data disk. While the
-          VM runs, export syncs first and reads the disk through the worker; while it is stopped,
-          export opens the stored disk directly in this page.
-        </p>
+        <p className="dialog-hint">{t("storage.backup.hint")}</p>
         <div className="button-row" style={{ marginTop: 10 }}>
           <button
             type="button"
@@ -423,22 +441,26 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
             onClick={() => void handleExport()}
             title={
               shuttingDown || booting
-                ? "Wait until the instance is running or fully stopped."
+                ? t("storage.backup.exportTitleWait")
                 : running
-                  ? "Sync, then export the running /data disk as .kwsparse.gz."
-                  : "Open the stored /data disk and export it as .kwsparse.gz."
+                  ? t("storage.backup.exportTitleRunning")
+                  : t("storage.backup.exportTitleStopped")
             }
           >
-            {exporting ? "Exporting…" : "Export .kwsparse.gz"}
+            {exporting ? t("storage.backup.exporting") : t("storage.backup.export")}
           </button>
           <button
             type="button"
             className="btn"
             disabled={transferBusy || !canTouchStoredDisk}
             onClick={() => importInputRef.current?.click()}
-            title={canTouchStoredDisk ? "Choose a .kwsparse.gz to replace the stored disk." : "Stop the VM first."}
+            title={
+              canTouchStoredDisk
+                ? t("storage.backup.importTitle")
+                : t("storage.backup.stopFirst")
+            }
           >
-            Import .kwsparse.gz
+            {t("storage.backup.import")}
           </button>
           <button
             type="button"
@@ -449,9 +471,13 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
               setPendingReset(true);
               setMessage(null);
             }}
-            title={canTouchStoredDisk ? "Delete the stored /data disk after confirming." : "Stop the VM first."}
+            title={
+              canTouchStoredDisk
+                ? t("storage.backup.resetTitle")
+                : t("storage.backup.stopFirst")
+            }
           >
-            Reset data disk
+            {t("storage.backup.reset")}
           </button>
           <input
             ref={importInputRef}
@@ -466,17 +492,20 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
         {stoppedHint ? (
           <p className="dialog-hint is-warn">{stoppedHint}</p>
         ) : (
-          <p className="dialog-hint">
-            Import and reset replace the stored disk, so both require the VM to be stopped and ask
-            for confirmation first.
-          </p>
+          <p className="dialog-hint">{t("storage.backup.replaceHint")}</p>
         )}
 
         {pendingImport ? (
-          <div className="confirm-box" role="group" aria-label="Confirm data disk import">
+          <div
+            className="confirm-box"
+            role="group"
+            aria-label={t("storage.confirm.importGroup")}
+          >
             <p>
-              <strong>Replace the stored /data disk with {pendingImport.name}?</strong> The current
-              contents are discarded and cannot be recovered from this page. This cannot be undone.
+              <strong>
+                {t("storage.confirm.importTitle", { name: pendingImport.name })}
+              </strong>{" "}
+              {t("storage.confirm.importBody")}
             </p>
             <div className="button-row">
               <button
@@ -485,7 +514,9 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
                 disabled={transferBusy}
                 onClick={() => void confirmImport()}
               >
-                {transferBusy ? "Importing…" : "Import and replace"}
+                {transferBusy
+                  ? t("storage.confirm.importing")
+                  : t("storage.confirm.importAction")}
               </button>
               <button
                 type="button"
@@ -493,18 +524,21 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
                 disabled={transferBusy}
                 onClick={() => setPendingImport(null)}
               >
-                Cancel
+                {t("common.cancel")}
               </button>
             </div>
           </div>
         ) : null}
 
         {pendingReset ? (
-          <div className="confirm-box" role="group" aria-label="Confirm data disk reset">
+          <div
+            className="confirm-box"
+            role="group"
+            aria-label={t("storage.confirm.resetGroup")}
+          >
             <p>
-              <strong>Delete the stored /data disk?</strong> Every file saved under /data is
-              discarded; the next boot starts from the bundled template. Export a backup first if
-              you may need the data.
+              <strong>{t("storage.confirm.resetTitle")}</strong>{" "}
+              {t("storage.confirm.resetBody")}
             </p>
             <div className="button-row">
               <button
@@ -513,7 +547,9 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
                 disabled={transferBusy}
                 onClick={() => void confirmReset()}
               >
-                {transferBusy ? "Resetting…" : "Reset stored disk"}
+                {transferBusy
+                  ? t("storage.confirm.resetting")
+                  : t("storage.confirm.resetAction")}
               </button>
               <button
                 type="button"
@@ -521,7 +557,7 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
                 disabled={transferBusy}
                 onClick={() => setPendingReset(false)}
               >
-                Cancel
+                {t("common.cancel")}
               </button>
             </div>
           </div>

@@ -1,6 +1,7 @@
 // Wisp networking stays opt-in: an empty URL means the guest has no eth0 at
 // all (fully offline). Anything else must resolve to ws:// or wss:// (spec 5.5).
 import type { NetSpec } from "unkernel/web";
+import { t } from "../i18n/translate";
 
 export type WispUrlResult = { ok: true; url: string } | { ok: false; error: string };
 
@@ -25,16 +26,14 @@ function resolveRelativePath(path: string): WispUrlResult {
     if (!/^ws(s)?:/i.test(href)) {
       return {
         ok: false,
-        error:
-          `The relative path "${path}" resolves to ${resolved.protocol}//..., which cannot carry a ` +
-          "Wisp connection. Open the plugin over http(s), or enter an absolute ws:// or wss:// URL.",
+        error: t("errors.wisp.relativeNonWs", { path, protocol: resolved.protocol }),
       };
     }
     return { ok: true, url: href };
   } catch {
     return {
       ok: false,
-      error: `Could not resolve the relative Wisp path "${path}" against the page URL.`,
+      error: t("errors.wisp.resolveFailed", { path }),
     };
   }
 }
@@ -52,7 +51,7 @@ export function validateWispUrl(raw: string): WispUrlResult {
     if (!input.startsWith("/")) {
       return {
         ok: false,
-        error: `"${input}" has no scheme: use ws://..., wss://..., or a relative path starting with "/".`,
+        error: t("errors.wisp.noScheme", { input }),
       };
     }
     return resolveRelativePath(input);
@@ -64,13 +63,13 @@ export function validateWispUrl(raw: string): WispUrlResult {
   } catch {
     return {
       ok: false,
-      error: `"${input}" is not a valid URL: use ws://..., wss://..., or a relative path starting with "/".`,
+      error: t("errors.wisp.invalidUrl", { input }),
     };
   }
   if (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") {
     return {
       ok: false,
-      error: `Wisp servers must use ws:// or wss://; ${parsed.protocol}// is not supported.`,
+      error: t("errors.wisp.badScheme", { protocol: parsed.protocol }),
     };
   }
   return { ok: true, url: parsed.href };

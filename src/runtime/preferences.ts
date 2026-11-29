@@ -3,6 +3,11 @@
 // so the plugin behaves the same in GoDesk, the standalone `ext` host and a plain
 // static preview (spec 5.4).
 
+import {
+  sanitizeLanguagePreference,
+  type LanguagePreference,
+} from "../i18n/language";
+
 const STORAGE_PREFIX = "ext-unkernel:v1:";
 
 /** localStorage key holding the JSON encoded Preferences object. */
@@ -27,6 +32,8 @@ export interface Preferences {
   /** Wisp proxy URL; "" means offline. */
   wispUrl: string;
   terminalFontSize: number;
+  /** Interface language: "auto" follows navigator.languages. */
+  language: LanguagePreference;
 }
 
 export const MIN_MEMORY_MIB = 64;
@@ -43,6 +50,7 @@ export function defaultPreferences(): Preferences {
     persistData: true,
     wispUrl: "",
     terminalFontSize: DEFAULT_TERMINAL_FONT_SIZE,
+    language: "auto",
   };
 }
 
@@ -89,6 +97,7 @@ export function sanitizePreferences(value: unknown): Preferences {
     persistData: typeof raw.persistData === "boolean" ? raw.persistData : defaults.persistData,
     wispUrl: typeof raw.wispUrl === "string" ? raw.wispUrl.trim() : defaults.wispUrl,
     terminalFontSize: sanitizeTerminalFontSize(raw.terminalFontSize),
+    language: sanitizeLanguagePreference(raw.language),
   };
 }
 

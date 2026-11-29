@@ -5,6 +5,7 @@
 // uploadFile(). Bytes never linger in page memory beyond one download Blob.
 import { Fragment, useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import type { KernelHandle } from "unkernel/web";
+import { useI18n } from "../i18n/I18nContext";
 import { listDirectory, readPaths, uploadFile, type DirectoryEntry } from "../runtime/files";
 import ModalFrame from "./ModalFrame";
 
@@ -85,6 +86,7 @@ function breadcrumbSegments(path: string): { label: string; path: string }[] {
 }
 
 export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrowserDialogProps) {
+  const { t } = useI18n();
   const [currentDir, setCurrentDir] = useState(defaultDir);
   const [pathInput, setPathInput] = useState(defaultDir);
   const [entries, setEntries] = useState<DirectoryEntry[]>([]);
@@ -160,9 +162,16 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
       // packed by readPaths() as <name>.tar.gz.
       const result = await readPaths(vm, [entry.path]);
       saveBlob(result.blob, result.name);
-      setNotice(`Downloaded ${result.name} (${formatBytes(result.blob.size)}).`);
+      setNotice(
+        t("files.downloaded", {
+          name: result.name,
+          size: formatBytes(result.blob.size),
+        }),
+      );
     } catch (error) {
-      setActionError(`Download failed for ${entry.name}: ${errorMessage(error)}`);
+      setActionError(
+        t("files.downloadFailed", { name: entry.name, detail: errorMessage(error) }),
+      );
     } finally {
       transferRef.current = false;
       setBusyPath(null);
@@ -210,11 +219,20 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
     }
     refresh();
     if (uploaded > 0) {
-      setNotice(`${uploaded} file${uploaded === 1 ? "" : "s"} uploaded to ${currentDir}.`);
+      setNotice(
+        uploaded === 1
+          ? t("files.uploadedOne", { dir: currentDir })
+          : t("files.uploadedMany", { count: uploaded, dir: currentDir }),
+      );
     }
     if (failures.length > 0) {
       setActionError(
-        `${failures.length} upload${failures.length === 1 ? "" : "s"} failed: ${failures.join("; ")}`,
+        failures.length === 1
+          ? t("files.uploadFailedOne", { detail: failures[0] })
+          : t("files.uploadFailedMany", {
+              count: failures.length,
+              details: failures.join("; "),
+            }),
       );
     }
   };
@@ -235,7 +253,7 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
 
   const footer = (
     <button type="button" className="btn" onClick={onClose}>
-      Close
+      {t("common.close")}
     </button>
   );
 
@@ -243,19 +261,15 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
     return (
       <ModalFrame
         id="dialog-files-title"
-        title="Guest file browser"
-        subtitle="Browse, download and upload files inside the guest's file system."
+        title={t("files.title")}
+        subtitle={t("files.subtitleNoVm")}
         size="lg"
         footer={footer}
         onClose={onClose}
       >
         <div className="dialog-empty">
-          <strong>The guest file browser needs a running VM.</strong>
-          <p>
-            No Linux instance is running right now, so there is no file system to browse. Press
-            <strong> Boot Linux</strong> in the top bar and open this dialog once the guest is up.
-            Nothing is downloaded just by opening this dialog.
-          </p>
+          <strong>{t("files.needsVmTitle")}</strong>
+          <p>{t("files.needsVmBody")}</p>
         </div>
       </ModalFrame>
     );
@@ -264,14 +278,14 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
   return (
     <ModalFrame
       id="dialog-files-title"
-      title="Guest file browser"
-      subtitle="Paths are inside the guest (not this computer); downloads are streamed back to the browser."
+      title={t("files.title")}
+      subtitle={t("files.subtitle")}
       size="lg"
       footer={footer}
       onClose={onClose}
     >
       <div className="file-toolbar">
-        <nav className="breadcrumbs" aria-label="Current guest directory">
+        <nav className="breadcrumbs" aria-label={t("files.breadcrumbsAria")}>
           {crumbs.map((crumb, index) => {
             const last = index === crumbs.length - 1;
             return (
@@ -291,7 +305,7 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
                     className="crumb"
                     disabled={transferBusy}
                     onClick={() => navigate(crumb.path)}
-                    title={`Go to ${crumb.path}`}
+                    title={t("files.goTo", { path: crumb.path })}
                   >
                     {crumb.label}
                   </button>
@@ -306,36 +320,36 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
             className="btn btn-sm"
             disabled={parentDisabled}
             onClick={() => navigate(normalizePath("..", currentDir))}
-            title="Go to the parent directory"
+            title={t("files.parentTitle")}
           >
             ..
           </button>
-          <label className="checkbox-row" title="Also list dot files and dot directories">
+          <label className="checkbox-row" title={t("files.hiddenTitle")}>
             <input
               type="checkbox"
               checked={showHidden}
               disabled={listing || transferBusy}
               onChange={(event) => setShowHidden(event.target.checked)}
             />
-            <span>Show hidden files</span>
+            <span>{t("files.showHidden")}</span>
           </label>
           <button
             type="button"
             className="btn btn-sm"
             disabled={listing || transferBusy}
             onClick={refresh}
-            title="Read this directory again"
+            title={t("files.refreshTitle")}
           >
-            {listing ? "Refreshing…" : "Refresh"}
+            {listing ? t("files.refreshing") : t("files.refresh")}
           </button>
           <button
             type="button"
             className="btn btn-sm btn-accent"
             disabled={transferBusy}
             onClick={() => fileInputRef.current?.click()}
-            title={`Stream files into ${currentDir}; existing files are never replaced`}
+            title={t("files.uploadTitle", { dir: currentDir })}
           >
-            Upload files
+            {t("files.upload")}
           </button>
           <input
             ref={fileInputRef}
@@ -351,7 +365,7 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
 
       <form className="path-form" onSubmit={handleGo}>
         <label className="visually-hidden" htmlFor="dialog-files-path">
-          Guest path
+          {t("files.pathLabel")}
         </label>
         <input
           id="dialog-files-path"
@@ -364,7 +378,7 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
           aria-invalid={listError !== null}
         />
         <button type="submit" className="btn" disabled={transferBusy}>
-          Go
+          {t("files.go")}
         </button>
       </form>
 
@@ -375,7 +389,9 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
               {upload.name}
             </span>
             <span className="transfer-count">
-              {upload.count > 1 ? `${upload.index}/${upload.count}` : "uploading"}
+              {upload.count > 1
+                ? `${upload.index}/${upload.count}`
+                : t("files.uploading")}
             </span>
           </div>
           <div
@@ -384,7 +400,7 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={percent}
-            aria-label="Upload progress"
+            aria-label={t("files.progressAria")}
           >
             <div className="transfer-fill" style={{ width: `${percent}%` }} />
           </div>
@@ -396,8 +412,7 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
 
       {listError ? (
         <p className="dialog-error" role="alert">
-          {listError} You can edit the path above (for example <code>/root</code> or <code>/</code>)
-          and press Go.
+          {t("files.listErrorHint", { error: listError })}
         </p>
       ) : null}
       {actionError ? (
@@ -414,15 +429,20 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
       {listing && entries.length === 0 ? (
         <div className="file-state">
           <span className="spinner spinner-sm" aria-hidden="true" />
-          Reading <code>{currentDir}</code>…
+          {t("files.listing", { dir: currentDir })}
         </div>
       ) : null}
 
       {!listing && !listError && entries.length === 0 ? (
         <div className="file-state">
           <span>
-            {currentDir === "/" ? "The root directory" : "This directory"} is empty
-            {showHidden ? "" : " (or holds only hidden entries)"}.
+            {currentDir === "/"
+              ? showHidden
+                ? t("files.emptyRootHidden")
+                : t("files.emptyRoot")
+              : showHidden
+                ? t("files.emptyDirHidden")
+                : t("files.emptyDir")}
           </span>
         </div>
       ) : null}
@@ -430,14 +450,16 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
       {entries.length > 0 ? (
         <div className="file-table-wrap">
           <table className="file-table">
-            <caption className="visually-hidden">Entries of {currentDir}</caption>
+            <caption className="visually-hidden">
+              {t("files.caption", { dir: currentDir })}
+            </caption>
             <thead>
               <tr>
-                <th scope="col">Name</th>
-                <th scope="col">Size</th>
-                <th scope="col">Modified</th>
+                <th scope="col">{t("common.name")}</th>
+                <th scope="col">{t("common.size")}</th>
+                <th scope="col">{t("common.modified")}</th>
                 <th scope="col">
-                  <span className="visually-hidden">Actions</span>
+                  <span className="visually-hidden">{t("common.actions")}</span>
                 </th>
               </tr>
             </thead>
@@ -455,8 +477,8 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
                           onClick={() => navigate(entry.path)}
                           title={
                             entry.kind === "symlink"
-                              ? "Follow this symlink into its target directory"
-                              : "Open this directory"
+                              ? t("files.symlinkTitle")
+                              : t("files.dirTitle")
                           }
                         >
                           <span className={`file-icon is-${entry.kind}`} aria-hidden="true">
@@ -484,18 +506,22 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
                           className="btn btn-sm"
                           disabled={transferBusy || listing}
                           onClick={() => void handleDownload(entry)}
-                          aria-label={`Download ${entry.name}${entry.kind === "dir" ? " as a .tar.gz" : ""}`}
+                          aria-label={
+                            entry.kind === "dir"
+                              ? t("files.downloadAriaDir", { name: entry.name })
+                              : t("files.downloadAria", { name: entry.name })
+                          }
                           title={
                             entry.kind === "dir"
-                              ? "Pack this directory as a .tar.gz and download it"
-                              : "Download this file as it is"
+                              ? t("files.downloadDirTitle")
+                              : t("files.downloadFileTitle")
                           }
                         >
                           {busyPath === entry.path
-                            ? "Preparing…"
+                            ? t("files.preparing")
                             : entry.kind === "dir"
-                              ? "Download .tar.gz"
-                              : "Download"}
+                              ? t("files.downloadTar")
+                              : t("files.download")}
                         </button>
                       )}
                     </td>
@@ -507,11 +533,7 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
         </div>
       ) : null}
 
-      <p className="dialog-hint">
-        Uploads are streamed into <code>{currentDir}</code> and never replace an existing file (a
-        &quot;name (2)&quot; copy is made instead). Everything is read through the guest, so the
-        instance must stay running while a transfer is in progress.
-      </p>
+      <p className="dialog-hint">{t("files.hint", { dir: currentDir })}</p>
     </ModalFrame>
   );
 }

@@ -4,6 +4,7 @@
 // here without touching the kernel controller or the terminal code.
 import { useEffect, useRef } from "react";
 import type { KernelHandle } from "unkernel/web";
+import { useI18n } from "../i18n/I18nContext";
 import type { DisplayAdapter } from "../runtime/displayAdapter";
 
 export interface DisplaySlotProps {
@@ -13,6 +14,7 @@ export interface DisplaySlotProps {
 }
 
 export default function DisplaySlot({ adapter, vm }: DisplaySlotProps) {
+  const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -23,5 +25,5 @@ export default function DisplaySlot({ adapter, vm }: DisplaySlotProps) {
 
   if (!adapter.enabled) return null;
 
-  return <div className="display-slot" ref={containerRef} aria-label="Guest graphics display" />;
+  return <div className="display-slot" ref={containerRef} aria-label={t("terminal.displayAria")} />;
 }

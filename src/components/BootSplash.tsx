@@ -2,6 +2,9 @@
 // stopped, the JSPI/WebAssembly diagnostics for unsupported browsers, the
 // staged boot progress with the host log, and the error card with Retry.
 import { useEffect, useRef } from "react";
+import { distroDescription } from "../i18n/distroText";
+import { useI18n } from "../i18n/I18nContext";
+import type { TFunction } from "../i18n/translate";
 import type { DistroEntry } from "../runtime/distros";
 import type { BootProgressState, KernelSnapshotState } from "../runtime/kernelController";
 import type { Preferences } from "../runtime/preferences";
@@ -17,7 +20,13 @@ export interface BootSplashProps {
   onOpenSettings(): void;
 }
 
-const BOOT_STEPS = ["Worker", "Download", "Compile", "Memory", "Boot"] as const;
+const BOOT_STEPS = [
+  "boot.step.worker",
+  "boot.step.download",
+  "boot.step.compile",
+  "boot.step.memory",
+  "boot.step.boot",
+] as const;
 
 function stageIndex(stage: BootProgressState["stage"] | null): number {
   switch (stage) {
@@ -58,34 +67,34 @@ function wispHost(raw: string): string {
   return value;
 }
 
-function imageLabel(distro: DistroEntry): string {
-  if (distro.url === null) return "Initramfs only (no distro image)";
-  if (distro.url.startsWith("./")) return `Bundled · ${distro.url}`;
+function imageLabel(distro: DistroEntry, t: TFunction): string {
+  if (distro.url === null) return t("boot.image.initramfsOnly");
+  if (distro.url.startsWith("./")) return t("boot.image.bundled", { url: distro.url });
   return distro.url;
 }
 
-function memoryLabel(preferences: Preferences): string {
+function memoryLabel(preferences: Preferences, t: TFunction): string {
   return preferences.memoryMiB === null
-    ? "Auto (sized to the browser)"
-    : `${preferences.memoryMiB} MiB`;
+    ? t("boot.memory.auto")
+    : t("boot.memory.mib", { mib: preferences.memoryMiB });
 }
 
-function persistenceLabel(preferences: Preferences): string {
-  return preferences.persistData
-    ? "Persistent /data · IndexedDB, one tab at a time"
-    : "Temporary session · no /data disk";
+function persistenceLabel(preferences: Preferences, t: TFunction): string {
+  return preferences.persistData ? t("boot.data.persistent") : t("boot.data.temporary");
 }
 
-function networkLabel(preferences: Preferences): string {
+function networkLabel(preferences: Preferences, t: TFunction): string {
   const host = wispHost(preferences.wispUrl);
-  return host ? `Wisp proxy · ${host}` : "Offline · no eth0 in the guest";
+  return host
+    ? t("boot.network.wisp", { host })
+    : t("boot.network.offline");
 }
 
-function describeExit(snapshot: KernelSnapshotState): string | null {
+function describeExit(snapshot: KernelSnapshotState, t: TFunction): string | null {
   const exit = snapshot.exit;
   if (!exit) return null;
   const reason = exit.reason && exit.reason !== exit.kind ? ` · ${exit.reason}` : "";
-  return `Last run ended: ${exit.kind} (code ${exit.code})${reason}`;
+  return t("boot.exit.lastRun", { kind: exit.kind, code: exit.code, reason });
 }
 
 export default function BootSplash({
@@ -97,6 +106,7 @@ export default function BootSplash({
   onForceStop,
   onOpenSettings,
 }: BootSplashProps) {
+  const { t } = useI18n();
   const logRef = useRef<HTMLPreElement | null>(null);
 
   useEffect(() => {
@@ -108,16 +118,16 @@ export default function BootSplash({
     const support = snapshot.preflight?.support;
     const checks = support
       ? [
-          { label: "WebAssembly", ok: support.wasm, detail: "Core WebAssembly support." },
+          { label: "WebAssembly", ok: support.wasm, detail: t("boot.check.wasm.detail") },
           {
             label: "BigInt",
             ok: support.bigint,
-            detail: "64-bit integer literals used by the kernel.",
+            detail: t("boot.check.bigint.detail"),
           },
           {
             label: "JSPI",
             ok: support.jspi,
-            detail: "WebAssembly.Suspending / WebAssembly.promising stack switching.",
+            detail: t("boot.check.jspi.detail"),
           },
         ]
       : [];
@@ -125,15 +135,11 @@ export default function BootSplash({
     return (
       <div className="boot-splash">
         <section className="boot-card" aria-labelledby="unsupported-title">
-          <div className="boot-eyebrow">Preflight failed</div>
+          <div className="boot-eyebrow">{t("boot.unsupported.eyebrow")}</div>
           <h1 className="boot-title" id="unsupported-title">
-            This browser cannot boot the kernel
+            {t("boot.unsupported.title")}
           </h1>
-          <p className="boot-subtitle">
-            Nothing was downloaded: the support check stopped before the kernel bundle or the
-            distro image was requested. Unkernel needs WebAssembly plus JSPI (JavaScript Promise
-            Integration) to run a Linux kernel on the page&apos;s main thread stack.
-          </p>
+          <p className="boot-subtitle">{t("boot.unsupported.subtitle")}</p>
 
           {checks.length > 0 ? (
             <ul className="diagnostics">
@@ -147,7 +153,8 @@ export default function BootSplash({
                   </span>
                   <span className="diagnostic-body">
                     <span className="diagnostic-title">
-                      {check.label}: {check.ok ? "available" : "missing"}
+                      {check.label}:{" "}
+                      {check.ok ? t("common.available") : t("common.missing")}
                     </span>
                     <span className="diagnostic-detail"> {check.detail}</span>
                   </span>
@@ -164,34 +171,31 @@ export default function BootSplash({
             </ul>
           ) : null}
 
-          <h2 className="boot-log-label">Use a browser with JSPI</h2>
+          <h2 className="boot-log-label">{t("boot.guide.title")}</h2>
           <ul className="browser-guide">
             <li>
               <span className="guide-name">Chrome / Edge</span>
-              <span className="guide-version">version 137 or newer (desktop and Android)</span>
+              <span className="guide-version">{t("boot.guide.chrome")}</span>
             </li>
             <li>
               <span className="guide-name">Firefox</span>
-              <span className="guide-version">version 153 or newer</span>
+              <span className="guide-version">{t("boot.guide.firefox")}</span>
             </li>
             <li>
               <span className="guide-name">Safari</span>
-              <span className="guide-version">version 27 or newer (macOS and iOS)</span>
+              <span className="guide-version">{t("boot.guide.safari")}</span>
             </li>
           </ul>
 
           <div className="boot-actions" style={{ marginTop: 18 }}>
             <button type="button" className="btn btn-primary" onClick={onBoot}>
-              Check again
+              {t("boot.checkAgain")}
             </button>
             <button type="button" className="btn" onClick={onOpenSettings}>
-              Open settings
+              {t("boot.openSettings")}
             </button>
           </div>
-          <p className="boot-note">
-            In an embedded GoDesk window, update the browser that hosts GoDesk; the plugin cannot
-            add the missing WebAssembly feature.
-          </p>
+          <p className="boot-note">{t("boot.unsupported.note")}</p>
         </section>
       </div>
     );
@@ -212,10 +216,14 @@ export default function BootSplash({
             <span className="spinner" aria-hidden="true" />
             <div>
               <div className="boot-eyebrow">
-                {snapshot.status === "preflight" ? "Checking this browser" : "Booting Linux"}
+                {snapshot.status === "preflight"
+                  ? t("boot.progress.eyebrowPreflight")
+                  : t("boot.progress.eyebrowBooting")}
               </div>
               <h1 className="boot-title" id="boot-progress-title" style={{ margin: "4px 0 0" }}>
-                {snapshot.status === "preflight" ? "Environment preflight" : `Starting ${distro.name}`}
+                {snapshot.status === "preflight"
+                  ? t("boot.progress.titlePreflight")
+                  : t("boot.progress.titleStarting", { distro: distro.name })}
               </h1>
             </div>
           </div>
@@ -223,12 +231,12 @@ export default function BootSplash({
             {progress?.message ?? snapshot.detail}
           </p>
 
-          <ul className="stage-track" aria-label="Boot stages">
+          <ul className="stage-track" aria-label={t("boot.progress.stagesAria")}>
             {BOOT_STEPS.map((label, index) => {
               const state = index < current ? "is-done" : index === current ? "is-active" : "";
               return (
                 <li key={label} className={`stage-chip ${state}`.trim()} aria-current={index === current ? "step" : undefined}>
-                  {label}
+                  {t(label)}
                 </li>
               );
             })}
@@ -240,7 +248,7 @@ export default function BootSplash({
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={fraction === null ? undefined : Math.round(fraction * 100)}
-            aria-label="Boot progress"
+            aria-label={t("boot.progress.aria")}
           >
             <div
               className="progress-fill"
@@ -251,22 +259,26 @@ export default function BootSplash({
             <span className="bytes">
               {loaded !== null
                 ? `${formatBytes(loaded)}${total !== null ? ` / ${formatBytes(total)}` : ""}`
-                : "Waiting for host output…"}
+                : t("boot.progress.waitingForOutput")}
             </span>
-            <span>{fraction === null ? "Working…" : `${Math.round(fraction * 100)}%`}</span>
+            <span>
+              {fraction === null
+                ? t("boot.progress.working")
+                : `${Math.round(fraction * 100)}%`}
+            </span>
           </div>
 
-          <span className="boot-log-label">Host log</span>
+          <span className="boot-log-label">{t("boot.progress.hostLog")}</span>
           <pre className="boot-log" ref={logRef} aria-live="polite">
             {snapshot.log.join("\n")}
           </pre>
 
           <div className="boot-actions" style={{ marginTop: 16 }}>
             <button type="button" className="btn btn-danger" onClick={onCancelBoot}>
-              Cancel boot
+              {t("boot.progress.cancel")}
             </button>
             <span className="boot-note" style={{ margin: 0 }}>
-              Cancelling aborts the download or the boot; the worker is thrown away.
+              {t("boot.progress.cancelNote")}
             </span>
           </div>
         </section>
@@ -281,24 +293,21 @@ export default function BootSplash({
           <div className="boot-status-head">
             <span className="spinner" aria-hidden="true" />
             <div>
-              <div className="boot-eyebrow">Shutting down</div>
+              <div className="boot-eyebrow">{t("boot.stopping.eyebrow")}</div>
               <h1 className="boot-title" id="stopping-title" style={{ margin: "4px 0 0" }}>
-                Powering off the guest
+                {t("boot.stopping.title")}
               </h1>
             </div>
           </div>
           <p className="boot-subtitle" style={{ marginTop: 10 }}>
-            {snapshot.detail} Waiting up to 8 seconds for the guest to exit cleanly.
+            {t("boot.stopping.detail", { detail: snapshot.detail })}
           </p>
           <div className="boot-actions">
             <button type="button" className="btn btn-danger" onClick={onForceStop}>
-              Force stop
+              {t("boot.forceStop")}
             </button>
           </div>
-          <p className="boot-note">
-            Force stop tries one short disk sync, then terminates the worker; unsaved guest
-            changes may be lost.
-          </p>
+          <p className="boot-note">{t("boot.stopping.note")}</p>
         </section>
       </div>
     );
@@ -308,15 +317,15 @@ export default function BootSplash({
     return (
       <div className="boot-splash">
         <section className="boot-card" aria-labelledby="boot-error-title">
-          <div className="boot-eyebrow">Boot failed</div>
+          <div className="boot-eyebrow">{t("boot.error.eyebrow")}</div>
           <h1 className="boot-title" id="boot-error-title">
-            The Linux VM did not start
+            {t("boot.error.title")}
           </h1>
           <p className="error-detail">{snapshot.detail}</p>
 
           {snapshot.problems.length > 0 ? (
             <>
-              <h2 className="boot-log-label">Problems</h2>
+              <h2 className="boot-log-label">{t("boot.error.problems")}</h2>
               <ul className="problems">
                 {snapshot.problems.map((problem) => (
                   <li key={problem}>{problem}</li>
@@ -327,20 +336,21 @@ export default function BootSplash({
 
           <div className="boot-actions" style={{ marginTop: 18 }}>
             <button type="button" className="btn btn-primary" onClick={onBoot}>
-              Retry boot
+              {t("boot.error.retry")}
             </button>
             <button type="button" className="btn" onClick={onOpenSettings}>
-              Open settings
+              {t("boot.openSettings")}
             </button>
           </div>
-          <p className="boot-note">
-            Retrying boots a fresh instance. If it repeats, check the network, the selected
-            image URL, or give the kernel more memory in Settings.
-          </p>
+          <p className="boot-note">{t("boot.error.note")}</p>
 
           {snapshot.log.length > 0 ? (
             <details className="details-toggle">
-              <summary>Host log ({snapshot.log.length} lines)</summary>
+              <summary>
+                {snapshot.log.length === 1
+                  ? t("boot.error.hostLogLinesOne")
+                  : t("boot.error.hostLogLinesMany", { count: snapshot.log.length })}
+              </summary>
               <pre className="boot-log" ref={logRef}>
                 {snapshot.log.join("\n")}
               </pre>
@@ -352,20 +362,16 @@ export default function BootSplash({
   }
 
   // idle / stopped / anything else reached before a run: the welcome card.
-  const exitLine = describeExit(snapshot);
+  const exitLine = describeExit(snapshot, t);
 
   return (
     <div className="boot-splash">
       <section className="boot-card" aria-labelledby="welcome-title">
-        <div className="boot-eyebrow">Browser Linux · WebAssembly</div>
+        <div className="boot-eyebrow">{t("boot.welcome.eyebrow")}</div>
         <h1 className="boot-title" id="welcome-title">
-          A real Linux VM, in this tab
+          {t("boot.welcome.title")}
         </h1>
-        <p className="boot-subtitle">
-          A Linux kernel and userland run inside a single-core Web Worker beside this page, with
-          no host backend and no container on the GoDesk server. Nothing is downloaded until you
-          press Boot.
-        </p>
+        <p className="boot-subtitle">{t("boot.welcome.subtitle")}</p>
 
         {exitLine ? <p className="boot-exit">{exitLine}</p> : null}
         {snapshot.status === "stopped" && !exitLine ? (
@@ -375,49 +381,48 @@ export default function BootSplash({
         <div className="boot-distro">
           <span className="boot-distro-name">{distro.name}</span>
           <span className={`tag ${distro.builtin ? "tag-accent" : ""}`.trim()}>
-            {distro.builtin ? "built-in" : "remote image"}
+            {distro.builtin ? t("boot.tag.builtin") : t("boot.tag.remote")}
           </span>
           {distro.url ? (
-            <span className="tag" title="Loaded on demand with HTTP Range requests">
-              range-loaded
+            <span className="tag" title={t("boot.tag.rangeTitle")}>
+              {t("boot.tag.range")}
             </span>
           ) : (
-            <span className="tag">0 MiB extra</span>
+            <span className="tag">{t("boot.tag.noExtra")}</span>
           )}
-          <span className="boot-distro-desc">{distro.description ?? imageLabel(distro)}</span>
+          <span className="boot-distro-desc">
+            {distroDescription(distro, t) ?? imageLabel(distro, t)}
+          </span>
         </div>
 
         <div className="boot-meta">
           <div className="boot-meta-item">
-            <span className="boot-meta-label">Image</span>
-            <span className="boot-meta-value is-mono">{imageLabel(distro)}</span>
+            <span className="boot-meta-label">{t("boot.meta.image")}</span>
+            <span className="boot-meta-value is-mono">{imageLabel(distro, t)}</span>
           </div>
           <div className="boot-meta-item">
-            <span className="boot-meta-label">Memory</span>
-            <span className="boot-meta-value">{memoryLabel(preferences)}</span>
+            <span className="boot-meta-label">{t("boot.meta.memory")}</span>
+            <span className="boot-meta-value">{memoryLabel(preferences, t)}</span>
           </div>
           <div className="boot-meta-item">
-            <span className="boot-meta-label">Data disk</span>
-            <span className="boot-meta-value">{persistenceLabel(preferences)}</span>
+            <span className="boot-meta-label">{t("boot.meta.dataDisk")}</span>
+            <span className="boot-meta-value">{persistenceLabel(preferences, t)}</span>
           </div>
           <div className="boot-meta-item">
-            <span className="boot-meta-label">Network</span>
-            <span className="boot-meta-value">{networkLabel(preferences)}</span>
+            <span className="boot-meta-label">{t("boot.meta.network")}</span>
+            <span className="boot-meta-value">{networkLabel(preferences, t)}</span>
           </div>
         </div>
 
         <div className="boot-actions">
           <button type="button" className="btn btn-primary" onClick={onBoot}>
-            Boot Linux
+            {t("boot.welcome.boot")}
           </button>
           <button type="button" className="btn" onClick={onOpenSettings}>
-            Settings
+            {t("boot.welcome.settings")}
           </button>
         </div>
-        <p className="boot-note">
-          Single-core Web Worker; window closing terminates the VM. Persisted changes live in
-          the browser&apos;s IndexedDB — press Sync or power off cleanly before closing.
-        </p>
+        <p className="boot-note">{t("boot.welcome.note")}</p>
       </section>
     </div>
   );

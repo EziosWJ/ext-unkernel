@@ -24,6 +24,7 @@ import { runPreflight as sdkRunPreflight, type PreflightDiagnostics } from "./pr
 import { acquireDiskLock, downloadKwsparse as sdkDownloadKwsparse, type DiskLock, type KwsparseDownload } from "./storage";
 import { NoopDisplayAdapter, type DisplayAdapter } from "./displayAdapter";
 import type { CustomDistro, Preferences } from "./preferences";
+import { t } from "../i18n/translate";
 
 export type KernelStatus =
   | "idle"
@@ -52,10 +53,6 @@ const SHELL_LIMIT_BYTES = 128 * 1024;
 
 /** Host diagnostic lines kept for the boot screen. */
 const MAX_LOG_LINES = 200;
-
-/** Where the boot screen points a browser without JSPI (spec 3.2). */
-const BROWSER_HINT =
-  "Update the browser to one with WebAssembly JSPI: Chrome or Edge 137+, Firefox 153+ or Safari 27+.";
 
 /** The kernel bundle next to the page (built into web/assets/ by fetch-assets.mjs). */
 const KERNEL_ASSET_PATH = "./assets/unkernel.wasm.gz";
@@ -123,6 +120,8 @@ export interface KernelSnapshotState {
   problems: readonly string[];
   /** Non-fatal banner: memory-snapshot disk mode, a failed disk save, a stuck poweroff. */
   notice: string | null;
+  /** Severity of that banner; a failed disk save is an error, the rest are warnings. */
+  noticeTone: "warn" | "error";
   /** Preflight diagnostics, once boot() ran runPreflight(). */
   preflight: PreflightDiagnostics | null;
   /** The distro resolved for the current (or last) boot. */
@@ -224,21 +223,32 @@ function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
 }
 
-const BOOT_STAGE_LABELS: Record<string, string> = {
-  support: "checking browser support",
-  download: "downloading the kernel",
-  compile: "compiling the kernel",
-  memory: "allocating kernel memory",
-  boot: "starting the kernel",
-};
+function bootStageLabel(stage: string): string {
+  switch (stage) {
+    case "support":
+      return t("kernel.stage.support");
+    case "download":
+      return t("kernel.stage.download");
+    case "compile":
+      return t("kernel.stage.compile");
+    case "memory":
+      return t("kernel.stage.memory");
+    case "boot":
+      return t("kernel.stage.boot");
+    default:
+      return stage;
+  }
+}
 
 function describeBootFailure(error: unknown): string {
-  if (isAbortError(error)) return "Boot was cancelled.";
+  if (isAbortError(error)) return t("kernel.bootCancelled");
   if (error instanceof BootError) {
-    const stage = BOOT_STAGE_LABELS[error.stage] ?? error.stage;
-    return `Boot failed while ${stage}: ${error.message}`;
+    return t("kernel.bootFailedWhile", {
+      stage: bootStageLabel(error.stage),
+      detail: error.message,
+    });
   }
-  return `Boot failed: ${describeError(error)}`;
+  return t("kernel.bootFailed", { detail: describeError(error) });
 }
 
 function formatBytes(bytes: number): string {
@@ -258,11 +268,11 @@ function describeProgress(progress: BootProgress): BootProgressState {
         loaded: null,
         total: null,
         message: progress.jspi
-          ? "Kernel worker started; JSPI is available."
-          : "Kernel worker started, but this browser has no JSPI; the kernel may fail to boot.",
+          ? t("kernel.progress.workerJspi")
+          : t("kernel.progress.workerNoJspi"),
       };
     case "download": {
-      const what = progress.what === "kernel" ? "kernel" : "initrd";
+      const isKernel = progress.what === "kernel";
       const total = progress.total > 0 ? progress.total : null;
       return {
         stage: "download",
@@ -270,32 +280,51 @@ function describeProgress(progress: BootProgress): BootProgressState {
         loaded: progress.loaded,
         total,
         message: total
-          ? `Downloading the ${what}: ${formatBytes(progress.loaded)} of ${formatBytes(total)}.`
-          : `Downloading the ${what}…`,
+          ? t(isKernel ? "kernel.progress.downloadKernel" : "kernel.progress.downloadInitrd", {
+              loaded: formatBytes(progress.loaded),
+              total: formatBytes(total),
+            })
+          : t(
+              isKernel
+                ? "kernel.progress.downloadKernelUnknown"
+                : "kernel.progress.downloadInitrdUnknown",
+            ),
       };
     }
     case "compile":
-      return { stage: "compile", fraction: null, loaded: null, total: null, message: "Compiling the kernel to WebAssembly…" };
+      return {
+        stage: "compile",
+        fraction: null,
+        loaded: null,
+        total: null,
+        message: t("kernel.progress.compile"),
+      };
     case "compiled":
       return {
         stage: "compiled",
         fraction: null,
         loaded: null,
         total: null,
-        message: `Kernel compiled in ${progress.ms} ms.`,
+        message: t("kernel.progress.compiled", { ms: progress.ms }),
       };
     case "memory": {
       const requested =
-        progress.requestedMiB !== progress.mib ? ` (requested ${progress.requestedMiB} MiB)` : "";
+        progress.requestedMiB !== progress.mib
+          ? t("kernel.progress.memoryRequested", { mib: progress.requestedMiB })
+          : "";
       const fallbacks = progress.failures.length
-        ? `; ${progress.failures.length} larger size(s) did not fit`
+        ? t("kernel.progress.memoryFallbacks", { count: progress.failures.length })
         : "";
       return {
         stage: "memory",
         fraction: null,
         loaded: null,
         total: null,
-        message: `Allocating ${progress.mib} MiB of kernel memory${requested}${fallbacks}.`,
+        message: t("kernel.progress.memory", {
+          mib: progress.mib,
+          requested,
+          fallbacks,
+        }),
       };
     }
     case "instantiate":
@@ -304,7 +333,7 @@ function describeProgress(progress: BootProgress): BootProgressState {
         fraction: null,
         loaded: null,
         total: null,
-        message: "Instantiating the kernel…",
+        message: t("kernel.progress.instantiate"),
       };
     case "start":
       return {
@@ -312,11 +341,17 @@ function describeProgress(progress: BootProgress): BootProgressState {
         fraction: null,
         loaded: null,
         total: null,
-        message: `Starting the guest: ${progress.cmdline}`,
+        message: t("kernel.progress.starting", { cmdline: progress.cmdline }),
       };
     default: {
       const stage = (progress as { stage: BootProgress["stage"] }).stage;
-      return { stage, fraction: null, loaded: null, total: null, message: "Booting…" };
+      return {
+        stage,
+        fraction: null,
+        loaded: null,
+        total: null,
+        message: t("kernel.progress.booting"),
+      };
     }
   }
 }
@@ -368,9 +403,10 @@ export class KernelController {
   private readonly consoleRing: ByteRing;
 
   private currentStatus: KernelStatus = "idle";
-  private detail = "Not started. Press Start to download and boot the Linux kernel; nothing is downloaded before that.";
+  private detail = t("kernel.initialDetail");
   private problems: string[] = [];
   private notice: string | null = null;
+  private noticeTone: "warn" | "error" = "warn";
   private progress: BootProgressState | null = null;
   private preflight: PreflightDiagnostics | null = null;
   private distro: { id: string; name: string; url: string | null } | null = null;
@@ -432,6 +468,7 @@ export class KernelController {
       detail: this.detail,
       problems: [...this.problems],
       notice: this.notice,
+      noticeTone: this.noticeTone,
       preflight: this.preflight,
       distro: this.distro,
       memoryMiB: this.memoryMiB,
@@ -509,7 +546,7 @@ export class KernelController {
     }
 
     this.resetForBoot();
-    this.setStatus("preflight", "Checking WebAssembly, BigInt and JSPI support…");
+    this.setStatus("preflight", t("kernel.checkingSupport"));
     this.emit();
 
     const abort = new AbortController();
@@ -521,7 +558,10 @@ export class KernelController {
     } catch (error) {
       this.bootAbort = null;
       this.problems = [describeError(error)];
-      this.setStatus("error", `Could not check browser support: ${describeError(error)}`);
+      this.setStatus(
+        "error",
+        t("kernel.supportCheckFailed", { detail: describeError(error) }),
+      );
       this.emit();
       return;
     }
@@ -531,10 +571,10 @@ export class KernelController {
       this.bootAbort = null;
       this.problems = preflight.support.problems.length
         ? [...preflight.support.problems]
-        : ["This browser lacks a WebAssembly feature the kernel needs."];
+        : [t("kernel.unsupportedProblem")];
       this.setStatus(
         "unsupported",
-        `This browser cannot boot the kernel, and nothing was downloaded. ${BROWSER_HINT}`,
+        t("kernel.unsupportedDetail", { hint: t("kernel.browserHint") }),
       );
       this.emit();
       return;
@@ -557,7 +597,7 @@ export class KernelController {
       this.problems = [describeError(error)];
       this.setStatus(
         "error",
-        `The Wisp proxy URL is not usable: ${describeError(error)} Fix it in Settings, or clear it to stay offline.`,
+        t("kernel.wispInvalid", { detail: describeError(error) }),
       );
       this.emit();
       return;
@@ -575,11 +615,9 @@ export class KernelController {
       if (!lock.held) {
         this.notice =
           lock.how === "not available"
-            ? "The one-tab disk lock could not be acquired, so this instance runs on a memory snapshot to keep the " +
-              "shared /data disk safe. Writes are not saved and are gone when it stops."
-            : `The /data disk is already open in another tab or window (the one-tab lock is held via ${lock.how}). ` +
-              "This instance runs on a memory snapshot: writes are not saved and are gone when it stops. " +
-              "Close the other tab, then start again to persist data.";
+            ? t("kernel.lockUnavailableNotice")
+            : t("kernel.lockHeldNotice", { how: lock.how });
+        this.noticeTone = "warn";
       }
     } else {
       this.plannedDisks = [];
@@ -597,7 +635,7 @@ export class KernelController {
     const kernelUrl = resolveKernelUrl(href);
     const distroUrl = distro.url ? resolveDistroUrl(distro.url, href) : undefined;
 
-    this.setStatus("booting", `Booting ${distro.name}…`);
+    this.setStatus("booting", t("kernel.booting", { distro: distro.name }));
     this.progress = null;
     this.emit();
 
@@ -615,9 +653,11 @@ export class KernelController {
         this.emit();
       },
       onDiskError: (index, error) => {
-        this.notice =
-          `The disk at index ${index} could not save to storage (${describeError(error)}). ` +
-          "The guest keeps its writes in memory; use Sync or export the disk before stopping.";
+        this.notice = t("kernel.diskSaveError", {
+          index,
+          detail: describeError(error),
+        });
+        this.noticeTone = "error";
         this.emit();
       },
       log: (message) => this.logLine(message),
@@ -642,7 +682,7 @@ export class KernelController {
       }
       const message = describeBootFailure(error);
       this.problems = [message];
-      this.setStatus("error", `${message} Check the browser console, the network, and the selected image, then try again.`);
+      this.setStatus("error", t("kernel.bootErrorHint", { detail: message }));
       this.progress = null;
       this.emit();
     }
@@ -651,7 +691,7 @@ export class KernelController {
   /** Abort a boot in progress (preflight or booting). A running kernel is not affected. */
   cancelBoot(): void {
     if (this.currentStatus !== "preflight" && this.currentStatus !== "booting") return;
-    this.detail = "Cancelling the boot…";
+    this.detail = t("kernel.cancelling");
     this.emit();
     this.bootAbort?.abort(new Error("boot cancelled by the user"));
   }
@@ -659,13 +699,14 @@ export class KernelController {
   private finishCancelled(): void {
     this.bootAbort = null;
     this.progress = null;
-    this.setStatus("stopped", "Boot cancelled; nothing is running.");
+    this.setStatus("stopped", t("kernel.cancelled"));
     this.emit();
   }
 
   private resetForBoot(): void {
     this.problems = [];
     this.notice = null;
+    this.noticeTone = "warn";
     this.progress = null;
     this.exit = null;
     this.logLines = [];
@@ -683,7 +724,13 @@ export class KernelController {
     this.bootAbort = null;
     this.memoryMiB = vm.memoryMiB ?? this.memoryMiB;
     this.progress = null;
-    this.setStatus("running", `Running ${this.distro?.name ?? "the kernel"} with ${this.memoryMiB ?? "?"} MiB of memory.`);
+    this.setStatus(
+      "running",
+      t("kernel.running", {
+        distro: this.distro?.name ?? "Linux",
+        mib: this.memoryMiB ?? "?",
+      }),
+    );
     this.outputOff = vm.onOutput((bytes) => this.pushConsole(bytes));
     void vm.exited.then(
       (exit) => this.handleExit(vm, exit),
@@ -708,32 +755,26 @@ export class KernelController {
         this.setStatus(
           "stopped",
           exit.code === 2
-            ? "The guest asked to restart. Press Start to boot it again."
+            ? t("kernel.exitRestart")
             : exit.code === 1
-              ? "The guest halted."
-              : "The guest powered off.",
+              ? t("kernel.exitHalted")
+              : t("kernel.exitPoweredOff"),
         );
         break;
       case "stopped":
-        this.setStatus("stopped", "Instance stopped.");
+        this.setStatus("stopped", t("kernel.exitStopped"));
         break;
       case "panic":
         this.problems = [exit.reason];
-        this.setStatus(
-          "error",
-          `The guest kernel panicked (${exit.reason}). Start again; if it repeats, give it more memory or try another image.`,
-        );
+        this.setStatus("error", t("kernel.exitPanic", { reason: exit.reason }));
         break;
       case "trap":
         this.problems = [exit.reason];
-        this.setStatus(
-          "error",
-          `The kernel trapped in WebAssembly (${exit.reason}). Start again; if it repeats, use another image or less memory.`,
-        );
+        this.setStatus("error", t("kernel.exitTrap", { reason: exit.reason }));
         break;
       case "fatal":
         this.problems = [exit.reason];
-        this.setStatus("error", `The kernel stopped unexpectedly (${exit.reason}). Start again to boot a fresh instance.`);
+        this.setStatus("error", t("kernel.exitFatal", { reason: exit.reason }));
         break;
     }
     this.emit();
@@ -779,10 +820,10 @@ export class KernelController {
   async openShell(cols: number, rows: number): Promise<ShellSessionInfo> {
     const vm = this.vm;
     if (!vm || this.currentStatus !== "running") {
-      throw new Error("Start the instance before opening a shell.");
+      throw new Error(t("kernel.shellNeedsInstance"));
     }
     if (this.shells.length >= MAX_SHELLS) {
-      throw new Error(`At most ${MAX_SHELLS} shells can be open at once; close one first.`);
+      throw new Error(t("kernel.shellLimit", { max: MAX_SHELLS }));
     }
 
     const id = `shell-${++this.shellSeq}`;
@@ -791,7 +832,7 @@ export class KernelController {
       info: {
         id,
         number: seat,
-        title: `Shell ${seat}`,
+        title: t("terminal.shellTitle", { number: seat }),
         status: "opening",
         cols,
         rows,
@@ -812,7 +853,7 @@ export class KernelController {
       if (this.vm !== vm || !this.shells.includes(shell)) {
         // The instance stopped (or the tab was closed) while the pty was opening.
         await pty.close().catch(() => {});
-        throw new Error("The shell was closed before it opened.");
+        throw new Error(t("kernel.shellClosedEarly"));
       }
       shell.pty = pty;
       shell.info.pid = pty.pid;
@@ -859,7 +900,7 @@ export class KernelController {
   /** Type into a shell's pty. */
   async writeShell(id: string, data: string | Uint8Array): Promise<void> {
     const shell = this.findShell(id);
-    if (!shell?.pty) throw new Error(`Shell ${id} is not open.`);
+    if (!shell?.pty) throw new Error(t("kernel.shellNotOpen", { id }));
     await shell.pty.write(data);
   }
 
@@ -937,7 +978,7 @@ export class KernelController {
   async poweroff(): Promise<boolean> {
     const vm = this.vm;
     if (!vm || this.currentStatus === "stopping") return false;
-    this.setStatus("stopping", "Asking the guest to power off…");
+    this.setStatus("stopping", t("kernel.poweringOff"));
     this.emit();
 
     await this.requestGuestPoweroff(vm);
@@ -947,10 +988,11 @@ export class KernelController {
       return true;
     }
     if (this.vm === vm) {
-      this.setStatus("running", "The guest is still running.");
-      this.notice =
-        `The guest did not power off within ${POWEROFF_TIMEOUT_MS / 1000} s. ` +
-        "Use Force Stop if it is stuck; unsaved changes in the running guest may be lost.";
+      this.setStatus("running", t("kernel.stillRunning"));
+      this.notice = t("kernel.poweroffTimeout", {
+        seconds: POWEROFF_TIMEOUT_MS / 1000,
+      });
+      this.noticeTone = "warn";
       this.emit();
     }
     return false;
@@ -982,7 +1024,7 @@ export class KernelController {
       if (this.currentStatus === "preflight" || this.currentStatus === "booting") this.cancelBoot();
       return;
     }
-    this.setStatus("stopping", "Force stopping…");
+    this.setStatus("stopping", t("kernel.forceStopping"));
     this.emit();
 
     try {
@@ -1008,10 +1050,10 @@ export class KernelController {
   async exportRunningDataDisk(): Promise<KwsparseDownload> {
     const vm = this.vm;
     if (!vm || this.currentStatus !== "running") {
-      throw new Error("Start the instance and let it finish booting before exporting the /data disk.");
+      throw new Error(t("kernel.exportNeedsRunning"));
     }
     if (!this.plannedDisks.some((spec) => spec.kind === "data")) {
-      throw new Error("This instance runs without a /data disk (temporary mode), so there is nothing to export.");
+      throw new Error(t("kernel.exportNoDisk"));
     }
     await vm.sync();
     const { parts, blocks } = await vm.exportDisk(0);

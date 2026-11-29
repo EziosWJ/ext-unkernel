@@ -5,6 +5,9 @@
 // side effects are probeRemoteDistro() and runPreflight(), never a boot.
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { autoMemoryMiB } from "unkernel/web";
+import { useI18n } from "../i18n/I18nContext";
+import type { LanguagePreference } from "../i18n/language";
+import type { TFunction } from "../i18n/translate";
 import { probeRemoteDistro, type DistroProbeResult } from "../runtime/distros";
 import type { KernelSnapshotState } from "../runtime/kernelController";
 import { validateWispUrl } from "../runtime/network";
@@ -63,79 +66,83 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
 }
 
-function probeSummary(result: DistroProbeResult): ProbeState {
+function probeSummary(result: DistroProbeResult, t: TFunction): ProbeState {
   if (result.ok) {
     return {
       phase: "ok",
-      message: `Verified ${formatBytes(result.sizeBytes)} (${result.sizeBytes.toLocaleString()} bytes) total: HTTP 206 with a readable Content-Range.`,
+      message: t("settings.distros.probeVerified", {
+        size: formatBytes(result.sizeBytes),
+        bytes: result.sizeBytes.toLocaleString(),
+      }),
     };
   }
   return { phase: "fail", message: result.error };
 }
 
 /** The diagnostics list the Environment Diagnostics section renders. */
-function buildChecks(preflight: PreflightDiagnostics): DiagnosticCheck[] {
+function buildChecks(preflight: PreflightDiagnostics, t: TFunction): DiagnosticCheck[] {
   const support = preflight.support;
   const checks: DiagnosticCheck[] = [
     {
       key: "wasm",
       label: "WebAssembly",
       state: support.wasm ? "pass" : "fail",
-      value: support.wasm ? "available" : "missing",
-      detail: "The kernel itself runs as a WebAssembly module.",
+      value: support.wasm ? t("common.available") : t("common.missing"),
+      detail: t("settings.diag.wasmDetail"),
     },
     {
       key: "bigint",
       label: "BigInt",
       state: support.bigint ? "pass" : "fail",
-      value: support.bigint ? "available" : "missing",
-      detail: "64-bit integer literals the kernel's JS glue relies on.",
+      value: support.bigint ? t("common.available") : t("common.missing"),
+      detail: t("settings.diag.bigintDetail"),
     },
     {
       key: "jspi",
       label: "JSPI",
       state: support.jspi ? "pass" : "fail",
-      value: support.jspi ? "available" : "missing",
-      detail:
-        "WebAssembly.Suspending / WebAssembly.promising stack switching. Hard requirement: without it the kernel cannot boot (nothing is downloaded first).",
+      value: support.jspi ? t("common.available") : t("common.missing"),
+      detail: t("settings.diag.jspiDetail"),
     },
     {
       key: "secure",
-      label: "Secure Context",
+      label: t("settings.diag.secureLabel"),
       state: preflight.isSecureContext ? "pass" : "warn",
-      value: preflight.isSecureContext ? "yes" : "no",
+      value: preflight.isSecureContext ? t("common.yes") : t("common.no"),
       detail: preflight.isSecureContext
-        ? "HTTPS or localhost; Web Locks and persistent storage work normally."
-        : "A plain http:// page. Web Locks is unavailable, so the disk lock falls back to a BroadcastChannel probe; two tabs opened in the same instant may both win.",
+        ? t("settings.diag.secureDetailYes")
+        : t("settings.diag.secureDetailNo"),
     },
     {
       key: "coi",
-      label: "Cross-Origin Isolated",
+      label: t("settings.diag.coiLabel"),
       state: preflight.crossOriginIsolated ? "pass" : "warn",
-      value: preflight.crossOriginIsolated ? "yes" : "no",
+      value: preflight.crossOriginIsolated ? t("common.yes") : t("common.no"),
       detail: preflight.crossOriginIsolated
-        ? "COOP/COEP are set: SharedArrayBuffer is available."
-        : "COOP/COEP are absent (the usual same-origin GoDesk iframe). SharedArrayBuffer stays unavailable; single-core mode does not need it.",
+        ? t("settings.diag.coiDetailYes")
+        : t("settings.diag.coiDetailNo"),
     },
     {
       key: "indexeddb",
       label: "IndexedDB",
       state: preflight.hasIndexedDB ? "pass" : "fail",
-      value: preflight.hasIndexedDB ? "available" : "missing",
+      value: preflight.hasIndexedDB ? t("common.available") : t("common.missing"),
       detail: preflight.hasIndexedDB
-        ? "Stores the persistent /data disk (database kwdisk:kwdata-v1)."
-        : "No IndexedDB: the /data disk can only live in memory, and nothing persists after a stop.",
+        ? t("settings.diag.indexeddbDetailYes")
+        : t("settings.diag.indexeddbDetailNo"),
     },
   ];
 
   checks.push({
     key: "smp",
-    label: "SMP / multi-core",
+    label: t("settings.diag.smpLabel"),
     state: preflight.smpBlocker ? "warn" : "pass",
-    value: preflight.smpBlocker ? "single-core" : "available",
+    value: preflight.smpBlocker
+      ? t("settings.diag.smpValueBlocked")
+      : t("common.available"),
     detail: preflight.smpBlocker
-      ? `${preflight.smpBlocker} The plugin boots with cpus: 1: SMP needs SharedArrayBuffer, and a same-origin iframe without COOP/COEP (how GoDesk embeds plugins) is not cross-origin isolated.`
-      : "A worker kernel could start CPU threads here, but the plugin still boots with cpus: 1 for consistent behavior and a smaller footprint.",
+      ? t("settings.diag.smpDetailBlocked", { reason: preflight.smpBlocker })
+      : t("settings.diag.smpDetailOk"),
   });
   return checks;
 }
@@ -157,6 +164,7 @@ export default function SettingsDialog({
   status,
   onClose,
 }: SettingsDialogProps) {
+  const { t } = useI18n();
   // Remote distro images
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
@@ -215,12 +223,12 @@ export default function SettingsDialog({
     const cleanDescription = description.trim();
     if (!cleanName || !cleanUrl) {
       setFormNotice(null);
-      setFormError("A display name and an image URL are required.");
+      setFormError(t("settings.distros.required"));
       return;
     }
     if (!isResolvableUrl(cleanUrl)) {
       setFormNotice(null);
-      setFormError("That image URL cannot be resolved; use an absolute https:// URL or a ./relative path.");
+      setFormError(t("settings.distros.badUrl"));
       return;
     }
     const taken = new Set<string>([DEFAULT_DISTRO_ID, "none", ...preferences.customDistros.map((d) => d.id)]);
@@ -241,7 +249,7 @@ export default function SettingsDialog({
     setUrl("");
     setDescription("");
     setFormError(null);
-    setFormNotice(`Added "${cleanName}". Pick it in the Distro menu of the top bar.`);
+    setFormNotice(t("settings.distros.added", { name: cleanName }));
   };
 
   const handleRemoveDistro = (distro: CustomDistro) => {
@@ -256,21 +264,24 @@ export default function SettingsDialog({
       delete next[distro.id];
       return next;
     });
-    setFormNotice(`Removed "${distro.name}".`);
+    setFormNotice(t("settings.distros.removed", { name: distro.name }));
   };
 
   const handleProbe = async (distro: CustomDistro) => {
     setProbes((current) => ({
       ...current,
-      [distro.id]: { phase: "testing", message: "Sending Range: bytes=0-63 and checking the response…" },
+      [distro.id]: { phase: "testing", message: t("settings.distros.probeSending") },
     }));
     try {
       const result = await probeRemoteDistro(distro.url);
-      setProbes((current) => ({ ...current, [distro.id]: probeSummary(result) }));
+      setProbes((current) => ({ ...current, [distro.id]: probeSummary(result, t) }));
     } catch (error) {
       setProbes((current) => ({
         ...current,
-        [distro.id]: { phase: "fail", message: `The probe failed: ${errorMessage(error)}` },
+        [distro.id]: {
+          phase: "fail",
+          message: t("settings.distros.probeFailed", { detail: errorMessage(error) }),
+        },
       }));
     }
   };
@@ -304,47 +315,67 @@ export default function SettingsDialog({
   };
 
   const wisp = validateWispUrl(wispDraft);
-  const checks = preflight ? buildChecks(preflight) : [];
+  const checks = preflight ? buildChecks(preflight, t) : [];
   const runtimeAffected =
     status === "running" || status === "booting" || status === "stopping" || status === "preflight";
 
   return (
     <ModalFrame
       id="dialog-settings-title"
-      title="Settings & diagnostics"
-      subtitle="Everything here is stored in this browser tab's localStorage — no host API, no backend."
+      title={t("settings.title")}
+      subtitle={t("settings.subtitle")}
       size="lg"
       onClose={onClose}
       footer={
         <>
-          <span className="modal-foot-note">Changes save immediately.</span>
+          <span className="modal-foot-note">{t("settings.footNote")}</span>
           <button type="button" className="btn" onClick={onClose}>
-            Close
+            {t("common.close")}
           </button>
         </>
       }
     >
+      <section className="dialog-section" aria-labelledby="settings-language-title">
+        <h3 className="dialog-section-title" id="settings-language-title">
+          {t("settings.language.title")}
+        </h3>
+        <label className="form-field" htmlFor="settings-language">
+          <span className="form-field-label">{t("settings.language.label")}</span>
+          <select
+            id="settings-language"
+            className="select"
+            value={preferences.language}
+            aria-label={t("settings.language.label")}
+            onChange={(event) =>
+              onChange({ language: event.target.value as LanguagePreference })
+            }
+          >
+            <option value="auto">{t("settings.language.auto")}</option>
+            <option value="zh-CN">{t("settings.language.zh")}</option>
+            <option value="en">{t("settings.language.en")}</option>
+          </select>
+        </label>
+        <p className="dialog-hint">{t("settings.language.hint")}</p>
+      </section>
+
       <section className="dialog-section" aria-labelledby="settings-distros-title">
         <h3 className="dialog-section-title" id="settings-distros-title">
-          Remote Distro Images
+          {t("settings.distros.title")}
         </h3>
-        <p className="dialog-hint">
-          Custom <code>.erofs</code>/<code>.ext4</code> images are read on demand with HTTP Range
-          requests; they are never copied into the plugin bundle. Test a URL before booting it.
-        </p>
+        <p className="dialog-hint">{t("settings.distros.hint")}</p>
 
         {preferences.customDistros.length === 0 ? (
-          <p className="table-empty">No custom images yet. Add one below.</p>
+          <p className="table-empty">{t("settings.distros.empty")}</p>
         ) : (
           <div className="data-table-wrap">
             <table className="data-table">
-              <caption className="visually-hidden">Custom remote distro images</caption>
+              <caption className="visually-hidden">{t("settings.distros.caption")}</caption>
               <thead>
                 <tr>
-                  <th scope="col">Name</th>
-                  <th scope="col">Image URL</th>
+                  <th scope="col">{t("settings.distros.nameCol")}</th>
+                  <th scope="col">{t("settings.distros.urlCol")}</th>
                   <th scope="col" className="table-actions-head">
-                    Actions
+                    {t("settings.distros.actionsCol")}
                   </th>
                 </tr>
               </thead>
@@ -370,18 +401,24 @@ export default function SettingsDialog({
                               className="btn btn-sm"
                               disabled={probe?.phase === "testing"}
                               onClick={() => void handleProbe(distro)}
-                              title="Send one 64-byte Range request and check 206 + Content-Range"
-                              aria-label={`Test Range & CORS for ${distro.name}`}
+                              title={t("settings.distros.testTitle")}
+                              aria-label={t("settings.distros.testAria", {
+                                name: distro.name,
+                              })}
                             >
-                              {probe?.phase === "testing" ? "Testing…" : "Test Range & CORS"}
+                              {probe?.phase === "testing"
+                                ? t("settings.distros.testing")
+                                : t("settings.distros.test")}
                             </button>
                             <button
                               type="button"
                               className="btn btn-sm btn-danger"
                               onClick={() => handleRemoveDistro(distro)}
-                              aria-label={`Delete ${distro.name}`}
+                              aria-label={t("settings.distros.deleteAria", {
+                                name: distro.name,
+                              })}
                             >
-                              Delete
+                              {t("settings.distros.delete")}
                             </button>
                           </div>
                         </td>
@@ -409,12 +446,12 @@ export default function SettingsDialog({
         <form className="inline-form" onSubmit={handleAddDistro}>
           <div className="form-grid form-grid-3">
             <label className="form-field" htmlFor="settings-distro-name">
-              <span className="form-field-label">Name</span>
+              <span className="form-field-label">{t("settings.distros.formName")}</span>
               <input
                 id="settings-distro-name"
                 className="input"
                 value={name}
-                placeholder="Debian 13 (remote)"
+                placeholder={t("settings.distros.namePlaceholder")}
                 onChange={(event) => {
                   setName(event.target.value);
                   setFormError(null);
@@ -423,7 +460,7 @@ export default function SettingsDialog({
               />
             </label>
             <label className="form-field" htmlFor="settings-distro-url">
-              <span className="form-field-label">Image URL</span>
+              <span className="form-field-label">{t("settings.distros.formUrl")}</span>
               <input
                 id="settings-distro-url"
                 className="input input-mono"
@@ -438,19 +475,19 @@ export default function SettingsDialog({
               />
             </label>
             <label className="form-field" htmlFor="settings-distro-description">
-              <span className="form-field-label">Description (optional)</span>
+              <span className="form-field-label">{t("settings.distros.description")}</span>
               <input
                 id="settings-distro-description"
                 className="input"
                 value={description}
-                placeholder="CORS + Range enabled"
+                placeholder={t("settings.distros.descriptionPlaceholder")}
                 onChange={(event) => setDescription(event.target.value)}
               />
             </label>
           </div>
           <div className="button-row" style={{ marginTop: 8 }}>
             <button type="submit" className="btn btn-accent">
-              Add image
+              {t("settings.distros.add")}
             </button>
             {formError ? (
               <span className="form-message is-error" role="alert">
@@ -465,31 +502,23 @@ export default function SettingsDialog({
         </form>
 
         <details className="details-toggle">
-          <summary>CORS & HTTP Range requirements (Nginx / Caddy)</summary>
+          <summary>{t("settings.distros.corsSummary")}</summary>
           <div className="code-hint">
-            <p>
-              The image host must answer <code>Range: bytes=0-63</code> with{" "}
-              <code>206 Partial Content</code>, allow this page&apos;s origin, and expose the
-              response headers JavaScript may read:
-            </p>
+            <p>{t("settings.distros.corsP1")}</p>
             <pre>{`# nginx
 add_header Access-Control-Allow-Origin "*" always;
 add_header Access-Control-Expose-Headers "Content-Range, ETag, Last-Modified" always;`}</pre>
             <pre>{`# Caddy
 header Access-Control-Allow-Origin "*"
 header Access-Control-Expose-Headers "Content-Range, ETag, Last-Modified"`}</pre>
-            <p>
-              An answer of HTTP 200 means Range is ignored (an image cannot be streamed). A 206
-              without a readable <code>Content-Range</code> means the header is missing from
-              <code>Access-Control-Expose-Headers</code>.
-            </p>
+            <p>{t("settings.distros.corsP2")}</p>
           </div>
         </details>
       </section>
 
       <section className="dialog-section" aria-labelledby="settings-runtime-title">
         <h3 className="dialog-section-title" id="settings-runtime-title">
-          Runtime & Terminal
+          {t("settings.runtime.title")}
         </h3>
 
         <div className="setting-row">
@@ -499,10 +528,10 @@ header Access-Control-Expose-Headers "Content-Range, ETag, Last-Modified"`}</pre
               checked={preferences.memoryMiB === null}
               onChange={(event) => setAutoMemory(event.target.checked)}
             />
-            <span>Auto memory</span>
+            <span>{t("settings.runtime.autoMemory")}</span>
           </label>
           <label className="form-field form-field-inline" htmlFor="settings-memory">
-            <span className="form-field-label">Memory (MiB)</span>
+            <span className="form-field-label">{t("settings.runtime.memoryLabel")}</span>
             <input
               id="settings-memory"
               className="input input-narrow"
@@ -512,7 +541,11 @@ header Access-Control-Expose-Headers "Content-Range, ETag, Last-Modified"`}</pre
               step={64}
               value={memoryDraft}
               disabled={preferences.memoryMiB === null}
-              placeholder={suggested ? String(suggested.mib) : "auto"}
+              placeholder={
+                suggested
+                  ? String(suggested.mib)
+                  : t("settings.runtime.memoryPlaceholder")
+              }
               onChange={(event) => setMemoryDraft(event.target.value)}
               onBlur={commitMemory}
               onKeyDown={(event) => {
@@ -522,8 +555,16 @@ header Access-Control-Expose-Headers "Content-Range, ETag, Last-Modified"`}</pre
           </label>
         </div>
         <p className="dialog-hint">
-          Auto sizes the kernel to this browser{suggested ? ` (${suggested.mib} MiB here: ${suggested.why})` : ""}.
-          A manual value is at least {MIN_MEMORY_MIB} MiB. {runtimeAffected ? "Applies to the next boot; the current guest keeps its memory." : ""}
+          {t("settings.runtime.memoryHint", {
+            suggestion: suggested
+              ? t("settings.runtime.memorySuggestion", {
+                  mib: suggested.mib,
+                  why: suggested.why,
+                })
+              : "",
+            min: MIN_MEMORY_MIB,
+          })}{" "}
+          {runtimeAffected ? t("settings.runtime.memoryAffected") : ""}
         </p>
 
         <label className="checkbox-row" style={{ marginTop: 12 }}>
@@ -533,25 +574,21 @@ header Access-Control-Expose-Headers "Content-Range, ETag, Last-Modified"`}</pre
             disabled={runtimeAffected}
             title={
               runtimeAffected
-                ? "Stop the VM before changing the /data disk."
-                : "Attach the IndexedDB-backed /data disk at the next boot."
+                ? t("settings.runtime.persistTitleLocked")
+                : t("settings.runtime.persistTitle")
             }
             onChange={(event) => onChange({ persistData: event.target.checked })}
           />
-          <span>
-            Persist <code>/data</code> in IndexedDB
-          </span>
+          <span>{t("settings.runtime.persistLabel")}</span>
         </label>
         <p className="dialog-hint">
-          Mounts the writable ext4 data disk at <code>/data</code>. One tab at a time may own it;
-          another open plugin tab makes this instance fall back to a memory snapshot.{" "}
           {runtimeAffected
-            ? "Stop the VM first: the running guest keeps the disk it booted with, so this change applies only after a stop."
-            : "The choice is applied at the next boot."}
+            ? t("settings.runtime.persistHintLocked")
+            : t("settings.runtime.persistHint")}
         </p>
 
         <label className="range-row" htmlFor="settings-font">
-          <span className="form-field-label">Terminal font size</span>
+          <span className="form-field-label">{t("settings.runtime.font")}</span>
           <input
             id="settings-font"
             type="range"
@@ -569,15 +606,15 @@ header Access-Control-Expose-Headers "Content-Range, ETag, Last-Modified"`}</pre
 
       <section className="dialog-section" aria-labelledby="settings-wisp-title">
         <h3 className="dialog-section-title" id="settings-wisp-title">
-          Wisp Network Proxy (Reserved)
+          {t("settings.wisp.title")}
         </h3>
         <label className="form-field" htmlFor="settings-wisp">
-          <span className="form-field-label">Wisp URL</span>
+          <span className="form-field-label">{t("settings.wisp.label")}</span>
           <input
             id="settings-wisp"
             className="input input-mono"
             value={wispDraft}
-            placeholder="wss://proxy.example/wisp — blank keeps the guest offline"
+            placeholder={t("settings.wisp.placeholder")}
             spellCheck={false}
             autoComplete="off"
             aria-invalid={!wisp.ok}
@@ -587,12 +624,10 @@ header Access-Control-Expose-Headers "Content-Range, ETag, Last-Modified"`}</pre
         {wisp.ok ? (
           wisp.url ? (
             <p className="validation is-ok">
-              Valid: the guest connects through <code>{wisp.url}</code>.
+              {t("settings.wisp.valid", { url: wisp.url })}
             </p>
           ) : (
-            <p className="validation is-ok">
-              Blank: offline. The guest gets no <code>eth0</code> at all.
-            </p>
+            <p className="validation is-ok">{t("settings.wisp.blank")}</p>
           )
         ) : (
           <p className="validation is-error" role="alert">
@@ -602,14 +637,12 @@ header Access-Control-Expose-Headers "Content-Range, ETag, Last-Modified"`}</pre
 
         <div className="dialog-notice is-warn">
           <p>
-            <strong>Privacy:</strong> a Wisp proxy can see the guest&apos;s outbound TCP
-            destinations and any unencrypted HTTP payload. HTTPS inside the proxy stays
-            end-to-end encrypted, but the proxy still learns which hosts are contacted.
+            <strong>{t("settings.wisp.privacyTitle")}</strong>{" "}
+            {t("settings.wisp.privacy")}
           </p>
           <p>
-            <strong>Official origin whitelist:</strong> the official{" "}
-            <code>wisp.unkernel.dev</code> endpoint only accepts its own whitelisted official
-            origins, not this plugin. Use a self-hosted or explicitly permitted Wisp server.
+            <strong>{t("settings.wisp.whitelistTitle")}</strong>{" "}
+            {t("settings.wisp.whitelist")}
           </p>
         </div>
       </section>
@@ -617,7 +650,7 @@ header Access-Control-Expose-Headers "Content-Range, ETag, Last-Modified"`}</pre
       <section className="dialog-section" aria-labelledby="settings-diagnostics-title">
         <div className="dialog-section-head">
           <h3 className="dialog-section-title" id="settings-diagnostics-title">
-            Environment Diagnostics
+            {t("settings.diag.title")}
           </h3>
           <button
             type="button"
@@ -625,14 +658,13 @@ header Access-Control-Expose-Headers "Content-Range, ETag, Last-Modified"`}</pre
             disabled={diagBusy}
             onClick={() => void runDiagnostics()}
           >
-            {diagBusy ? "Checking…" : "Re-check"}
+            {diagBusy ? t("settings.diag.checking") : t("settings.diag.recheck")}
           </button>
         </div>
 
         {diagError ? (
           <p className="dialog-error" role="alert">
-            Could not run the checks: {diagError}. Nothing was downloaded; Boot will retry the
-            preflight.
+            {t("settings.diag.error", { detail: diagError })}
           </p>
         ) : null}
 
@@ -662,45 +694,38 @@ header Access-Control-Expose-Headers "Content-Range, ETag, Last-Modified"`}</pre
             ) : null}
             <p className="dialog-hint">
               {preflight.hardwareConcurrency > 0
-                ? `${preflight.hardwareConcurrency} logical CPU(s) reported by the browser; the guest still boots with cpus: 1.`
-                : "The browser did not report a CPU count."}
+                ? t("settings.diag.cpuCount", {
+                    count: preflight.hardwareConcurrency,
+                  })
+                : t("settings.diag.cpuUnknown")}
             </p>
           </>
         ) : diagBusy ? (
           <p className="dialog-hint">
-            <span className="spinner spinner-sm" aria-hidden="true" /> Checking WebAssembly, BigInt,
-            JSPI and the browser storage APIs…
+            <span className="spinner spinner-sm" aria-hidden="true" />{" "}
+            {t("settings.diag.loading")}
           </p>
         ) : (
-          <p className="dialog-hint">No diagnostics yet. Use Re-check.</p>
+          <p className="dialog-hint">{t("settings.diag.none")}</p>
         )}
       </section>
 
       <section className="dialog-section" aria-labelledby="settings-about-title">
         <h3 className="dialog-section-title" id="settings-about-title">
-          About & Licenses
+          {t("settings.about.title")}
         </h3>
         <dl className="about-list">
           <div>
-            <dt>Plugin</dt>
-            <dd>
-              Unkernel Linux <strong>{PLUGIN_VERSION}</strong> · <code>de.jianwang.unkernel</code>{" "}
-              (<code>entry.web</code> only)
-            </dd>
+            <dt>{t("settings.about.plugin")}</dt>
+            <dd>{t("settings.about.pluginDesc", { version: PLUGIN_VERSION })}</dd>
           </div>
           <div>
-            <dt>Runtime</dt>
-            <dd>
-              Unkernel SDK <strong>{SDK_VERSION}</strong> via <code>unkernel/web</code> (MIT SDK;
-              the WebAssembly kernel bundle carries Linux 7.x / BusyBox under GPL-2.0)
-            </dd>
+            <dt>{t("settings.about.runtime")}</dt>
+            <dd>{t("settings.about.runtimeDesc", { sdk: SDK_VERSION })}</dd>
           </div>
           <div>
-            <dt>Mode</dt>
-            <dd>
-              Single-core Web Worker (<code>cpus: 1</code>), no host API, no backend, fully
-              browser-local.
-            </dd>
+            <dt>{t("settings.about.mode")}</dt>
+            <dd>{t("settings.about.modeDesc")}</dd>
           </div>
         </dl>
         <p style={{ marginTop: 10, marginBottom: 0 }}>
@@ -709,9 +734,9 @@ header Access-Control-Expose-Headers "Content-Range, ETag, Last-Modified"`}</pre
             href="./THIRD-PARTY.md"
             target="_blank"
             rel="noopener noreferrer"
-            title="Opens the third-party notices and license texts"
+            title={t("settings.about.thirdPartyTitle")}
           >
-            Third-party software & licenses (THIRD-PARTY.md)
+            {t("settings.about.thirdParty")}
           </a>
         </p>
       </section>
