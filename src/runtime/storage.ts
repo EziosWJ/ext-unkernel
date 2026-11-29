@@ -32,6 +32,7 @@ export interface DiskLock {
   held: boolean;
   how: string;
   why?: unknown;
+  release?: () => void;
 }
 
 type LockManagerLike = {
@@ -58,7 +59,7 @@ function getNavigator(): NavigatorLike | undefined {
 }
 
 /**
- * Hold the disk for this page's lifetime, if no other tab does:
+ * Hold the disk until release() or page close, if no other tab holds it:
  * navigator.locks (secure contexts), else a BroadcastChannel probe (plain
  * http LAN pages are not a secure context; two tabs opened in the same
  * instant may both win there).
@@ -70,9 +71,19 @@ export function acquireDiskLock(name = DATA_DISK_NAME): Promise<DiskLock> {
     return new Promise((resolve) => {
       locks
         .request(key, { ifAvailable: true }, (lock) => {
-          resolve({ held: !!lock, how: "Web Locks" });
-          if (lock) return new Promise<void>(() => {}); // released when the page goes away
-          return undefined;
+          if (!lock) {
+            resolve({ held: false, how: "Web Locks" });
+            return;
+          }
+          return new Promise<void>((finish) => {
+            let released = false;
+            const release = () => {
+              if (released) return;
+              released = true;
+              finish();
+            };
+            resolve({ held: true, how: "Web Locks", release });
+          });
         })
         .catch((e: unknown) => resolve(probeLock(key, e)));
     });
@@ -82,7 +93,7 @@ export function acquireDiskLock(name = DATA_DISK_NAME): Promise<DiskLock> {
 
 async function probeLock(key: string, why?: unknown): Promise<DiskLock> {
   if (typeof BroadcastChannel !== "function") {
-    return { held: true, how: "none (no Web Locks or BroadcastChannel)", why };
+    return { held: true, how: "none (no Web Locks or BroadcastChannel)", why, release: () => {} };
   }
   const channel = new BroadcastChannel(key);
   let held = false;
@@ -97,8 +108,13 @@ async function probeLock(key: string, why?: unknown): Promise<DiskLock> {
     channel.close();
     return { held: false, how: "BroadcastChannel" };
   }
-  held = true; // the channel stays open and answers probes for the page's lifetime
-  return { held: true, how: "BroadcastChannel" };
+  held = true;
+  const release = () => {
+    if (!held) return;
+    held = false;
+    channel.close();
+  };
+  return { held: true, how: "BroadcastChannel", release };
 }
 
 export interface StorageState {

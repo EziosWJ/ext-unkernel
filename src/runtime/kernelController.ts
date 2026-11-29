@@ -418,6 +418,7 @@ export class KernelController {
   private vm: WorkerKernel | null = null;
   private outputOff: (() => void) | null = null;
   private bootAbort: AbortController | null = null;
+  private diskLock: DiskLock | null = null;
   private plannedDisks: DiskSpec[] = [];
 
   private consoleListeners = new Set<(bytes: Uint8Array) => void>();
@@ -545,6 +546,7 @@ export class KernelController {
       return; // one instance at a time; the UI disables Start while one runs
     }
 
+    this.releaseDiskLock();
     this.resetForBoot();
     this.setStatus("preflight", t("kernel.checkingSupport"));
     this.emit();
@@ -611,6 +613,7 @@ export class KernelController {
         // An unknown lock state must not write the shared disk: run on a snapshot.
         lock = { held: false, how: "not available", why: error };
       }
+      this.diskLock = lock;
       this.plannedDisks = [{ kind: "data", template: "bundled", mode: lock.held ? "persistent" : "snapshot" }];
       if (!lock.held) {
         this.notice =
@@ -624,7 +627,6 @@ export class KernelController {
     }
 
     if (abort.signal.aborted) {
-      this.bootAbort = null;
       this.finishCancelled();
       return;
     }
@@ -669,17 +671,17 @@ export class KernelController {
       if (abort.signal.aborted) {
         // Cancelled while createKernel() was still resolving: do not adopt it.
         await vm.stop({ code: 255, reason: "boot cancelled" }).catch(() => {});
-        this.bootAbort = null;
         this.finishCancelled();
         return;
       }
       this.adopt(vm);
     } catch (error) {
-      this.bootAbort = null;
       if (abort.signal.aborted || isAbortError(error)) {
         this.finishCancelled();
         return;
       }
+      this.bootAbort = null;
+      this.releaseDiskLock();
       const message = describeBootFailure(error);
       this.problems = [message];
       this.setStatus("error", t("kernel.bootErrorHint", { detail: message }));
@@ -696,8 +698,14 @@ export class KernelController {
     this.bootAbort?.abort(new Error("boot cancelled by the user"));
   }
 
+  private releaseDiskLock(): void {
+    this.diskLock?.release?.();
+    this.diskLock = null;
+  }
+
   private finishCancelled(): void {
     this.bootAbort = null;
+    this.releaseDiskLock();
     this.progress = null;
     this.setStatus("stopped", t("kernel.cancelled"));
     this.emit();
@@ -746,6 +754,7 @@ export class KernelController {
     this.outputOff = null;
     this.vm = null;
     this.bootAbort = null;
+    this.releaseDiskLock();
     this.dropShells();
     this.exit = { kind: exit.kind, code: exit.code, reason: exit.reason };
     this.progress = null;

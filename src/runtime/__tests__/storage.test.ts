@@ -15,19 +15,29 @@ describe("acquireDiskLock", () => {
 
     expect(lock.held).toBe(true);
     expect(lock.how).toBe("none (no Web Locks or BroadcastChannel)");
+    expect(lock.release).toEqual(expect.any(Function));
+    lock.release!();
+    lock.release!();
   });
 
-  it("uses Web Locks when the lock is granted", async () => {
+  it("holds a Web Lock until release, which can be called twice", async () => {
+    const released = vi.fn();
     const request = vi.fn(
       (_name: string, _options: { ifAvailable: boolean }, callback: (lock: unknown) => unknown) =>
-        Promise.resolve(callback({ name: "kwdisk:kwdata" })),
+        Promise.resolve(callback({ name: "kwdisk:kwdata" })).then(released),
     );
     vi.stubGlobal("navigator", { locks: { request } });
 
     const lock = await acquireDiskLock();
 
-    expect(lock).toEqual({ held: true, how: "Web Locks" });
+    expect(lock).toEqual({ held: true, how: "Web Locks", release: expect.any(Function) });
     expect(request).toHaveBeenCalledWith("kwdisk:kwdata", { ifAvailable: true }, expect.any(Function));
+    expect(released).not.toHaveBeenCalled();
+
+    lock.release!();
+    await request.mock.results[0]!.value;
+    lock.release!();
+    expect(released).toHaveBeenCalledTimes(1);
   });
 
   it("reports contention when Web Locks returns no lock", async () => {
@@ -52,26 +62,34 @@ describe("acquireDiskLock", () => {
     expect(lock.held).toBe(true);
     expect(lock.how).toBe("none (no Web Locks or BroadcastChannel)");
     expect(lock.why).toBeInstanceOf(Error);
+    expect(lock.release).toEqual(expect.any(Function));
   });
 
-  it("uses a BroadcastChannel probe when Web Locks is unavailable", async () => {
+  it("answers BroadcastChannel probes until release closes the channel once", async () => {
+    let channel!: FakeBroadcastChannel;
     class FakeBroadcastChannel {
       onmessage: ((event: { data?: { type?: string } }) => void) | null = null;
-      closed = false;
-      constructor(readonly name: string) {}
-      postMessage(_data: unknown): void {
-        // Nobody answers the probe: this tab takes the lock.
+      constructor() {
+        channel = this;
       }
-      close(): void {
-        this.closed = true;
-      }
+      postMessage = vi.fn();
+      close = vi.fn();
     }
     vi.stubGlobal("navigator", {});
     vi.stubGlobal("BroadcastChannel", FakeBroadcastChannel);
 
     const lock = await acquireDiskLock();
 
-    expect(lock).toEqual({ held: true, how: "BroadcastChannel" });
+    expect(lock).toEqual({ held: true, how: "BroadcastChannel", release: expect.any(Function) });
+    const probe = { data: { type: "probe" } };
+    channel.onmessage?.(probe);
+    expect(channel.postMessage.mock.calls).toEqual([[{ type: "probe" }], [{ type: "held" }]]);
+
+    lock.release!();
+    lock.release!();
+    channel.onmessage?.(probe);
+    expect(channel.close).toHaveBeenCalledTimes(1);
+    expect(channel.postMessage).toHaveBeenCalledTimes(2);
   });
 
   it("reports contention when another tab answers the BroadcastChannel probe", async () => {

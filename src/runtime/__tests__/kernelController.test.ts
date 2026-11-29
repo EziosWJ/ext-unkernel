@@ -172,6 +172,19 @@ function baseDeps(kernel: FakeKernel): KernelControllerDeps {
   };
 }
 
+function createFakeDiskLock() {
+  let held = false;
+  const release = vi.fn(() => {
+    held = false;
+  });
+  const acquireDiskLock = vi.fn(async () => {
+    if (held) return { held: false, how: "Web Locks" };
+    held = true;
+    return { held: true, how: "Web Locks", release };
+  });
+  return { acquireDiskLock, release };
+}
+
 /** The options boot() handed to createKernel on its first call. */
 function bootOptions(createKernel: {
   mock: { calls: Array<[CreateKernelOptions & { worker: true }]> };
@@ -270,6 +283,29 @@ describe("KernelController state machine", () => {
     ]);
   });
 
+  it("releases the disk lock on force stop and restarts in persistent mode", async () => {
+    const first = createFakeKernel();
+    const second = createFakeKernel();
+    const createKernel = makeCreateKernel(second).mockImplementationOnce(async (options) =>
+      kernelView(first.kernel, options),
+    );
+    const { acquireDiskLock, release } = createFakeDiskLock();
+    const controller = createKernelController({ ...baseDeps(first.kernel), createKernel, acquireDiskLock });
+
+    await controller.boot(defaultPreferences());
+    expect(release).not.toHaveBeenCalled();
+    await controller.forceStop();
+    expect(controller.status).toBe("stopped");
+    expect(release).toHaveBeenCalledTimes(1);
+
+    await controller.boot(defaultPreferences());
+    expect(controller.getSnapshot()).toMatchObject({
+      status: "running",
+      disks: [{ kind: "data", mode: "persistent", persistent: true }],
+      notice: null,
+    });
+  });
+
   it("attaches no disk in temporary mode", async () => {
     const fake = createFakeKernel();
     const createKernel = makeCreateKernel(fake);
@@ -287,13 +323,16 @@ describe("KernelController state machine", () => {
     expect(controller.getSnapshot().disks).toEqual([]);
   });
 
-  it("sets error with the reason when createKernel rejects", async () => {
-    const createKernel = vi.fn<KernelFactory>(async () => {
+  it("sets error and releases the disk lock when createKernel rejects", async () => {
+    const fake = createFakeKernel();
+    const { acquireDiskLock, release } = createFakeDiskLock();
+    const createKernel = makeCreateKernel(fake).mockImplementationOnce(async () => {
       throw new Error("kernel download failed (HTTP 404)");
     });
     const controller = createKernelController({
-      ...baseDeps(createFakeKernel().kernel),
+      ...baseDeps(fake.kernel),
       createKernel,
+      acquireDiskLock,
     });
 
     await controller.boot(defaultPreferences());
@@ -302,6 +341,14 @@ describe("KernelController state machine", () => {
     expect(state.status).toBe("error");
     expect(state.detail).toContain("kernel download failed (HTTP 404)");
     expect(state.problems).toEqual([expect.stringContaining("kernel download failed (HTTP 404)")]);
+    expect(release).toHaveBeenCalledTimes(1);
+
+    await controller.boot(defaultPreferences());
+    expect(controller.getSnapshot()).toMatchObject({
+      status: "running",
+      disks: [{ kind: "data", mode: "persistent", persistent: true }],
+      notice: null,
+    });
   });
 
   it("rejects an unusable Wisp URL before downloading", async () => {
@@ -324,18 +371,23 @@ describe("KernelController state machine", () => {
     expect(createKernel).not.toHaveBeenCalled();
   });
 
-  it("cancels a boot in progress", async () => {
+  it.each(["rejects", "resolves"])("releases the disk lock when cancelled createKernel %s", async (outcome) => {
     const fake = createFakeKernel();
-    const createKernel = vi.fn<KernelFactory>(
+    const cancelled = createFakeKernel();
+    const { acquireDiskLock, release } = createFakeDiskLock();
+    const createKernel = makeCreateKernel(fake).mockImplementationOnce(
       (options) =>
-        new Promise<WorkerKernel>((_resolve, reject) => {
-          options.signal?.addEventListener("abort", () => reject(new Error("aborted by the test")));
+        new Promise<WorkerKernel>((resolve, reject) => {
+          options.signal?.addEventListener("abort", () => {
+            if (outcome === "resolves") resolve(kernelView(cancelled.kernel, options));
+            else reject(new Error("aborted by the test"));
+          });
         }),
     );
-    const controller = createKernelController({ ...baseDeps(fake.kernel), createKernel });
+    const controller = createKernelController({ ...baseDeps(fake.kernel), createKernel, acquireDiskLock });
 
     const booting = controller.boot(defaultPreferences());
-    await vi.waitFor(() => expect(controller.status).toBe("booting"));
+    await vi.waitFor(() => expect(createKernel).toHaveBeenCalledTimes(1));
     controller.cancelBoot();
     await booting;
 
@@ -343,6 +395,38 @@ describe("KernelController state machine", () => {
     expect(state.status).toBe("stopped");
     expect(state.detail).toMatch(/cancelled/i);
     expect(state.progress).toBeNull();
+    expect(release).toHaveBeenCalledTimes(1);
+    if (outcome === "resolves") expect(cancelled.kernel.stop).toHaveBeenCalledTimes(1);
+
+    await controller.boot(defaultPreferences());
+    expect(controller.getSnapshot()).toMatchObject({
+      status: "running",
+      disks: [{ kind: "data", mode: "persistent", persistent: true }],
+      notice: null,
+    });
+  });
+
+  it("releases a disk lock that arrives after boot is cancelled", async () => {
+    const fake = createFakeKernel();
+    const createKernel = makeCreateKernel(fake);
+    const { acquireDiskLock, release } = createFakeDiskLock();
+    const controller = createKernelController({ ...baseDeps(fake.kernel), createKernel, acquireDiskLock });
+    acquireDiskLock.mockImplementationOnce(async () => {
+      controller.cancelBoot();
+      return acquireDiskLock();
+    });
+
+    await controller.boot(defaultPreferences());
+    expect(controller.status).toBe("stopped");
+    expect(createKernel).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledTimes(1);
+
+    await controller.boot(defaultPreferences());
+    expect(controller.getSnapshot()).toMatchObject({
+      status: "running",
+      disks: [{ kind: "data", mode: "persistent", persistent: true }],
+      notice: null,
+    });
   });
 });
 
