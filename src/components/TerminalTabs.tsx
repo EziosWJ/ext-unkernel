@@ -1,9 +1,9 @@
-// Tab strip for the terminal workspace (spec 3.1 / 5.2): the console is always
-// present and cannot be closed; PTY shells are closable; "+" opens another
-// shell until MAX_SHELLS is reached. Selection lives in the kernel controller.
+// Compact 34px tab strip for the terminal workspace: Console is permanent,
+// PTY shells are closable, "+" opens another shell up to MAX_SHELLS.
 import type { ReactNode } from "react";
 import { useI18n } from "../i18n/I18nContext";
 import { MAX_SHELLS } from "../runtime/kernelController";
+import { CloseIcon, PlusIcon, TerminalIcon } from "./Icons";
 
 export interface TerminalTabInfo {
   id: string;
@@ -57,7 +57,7 @@ export default function TerminalTabs({
                 }
                 onClick={() => onSelect(tab.id)}
               >
-                <span className="tab-mark" aria-hidden="true" />
+                <TerminalIcon size={12} className="tab-icon" />
                 <span className="tab-label-text">{tab.label}</span>
                 {tab.status === "opening" ? (
                   <span
@@ -78,7 +78,7 @@ export default function TerminalTabs({
                     onClose(tab.id);
                   }}
                 >
-                  ×
+                  <CloseIcon size={12} />
                 </button>
               ) : null}
             </div>
@@ -96,7 +96,7 @@ export default function TerminalTabs({
               : t("terminal.newShellLimitTitle", { max: MAX_SHELLS })
           }
         >
-          +
+          <PlusIcon size={14} />
         </button>
         {shellCount >= MAX_SHELLS ? (
           <span

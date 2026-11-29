@@ -755,7 +755,92 @@ export const en = {
   "errors.files.textTooLarge": "The text editor limit is {maxBytes} bytes.",
   "errors.files.textBinary": "Cannot open {path} as text because it contains a NUL byte.",
   "errors.files.textReadFailed": "Could not read {path}: {reason}",
-  "errors.files.textWriteFailed": "Could not save {path}: {reason}"
+  "errors.files.textWriteFailed": "Could not save {path}: {reason}",
+
+  // --- power menu -----------------------------------------------------------
+  "power.menuButton": "Power",
+  "power.menuAria": "Power actions",
+  "power.poweroff": "Safe Poweroff",
+  "power.poweroffDesc": "Gracefully shut down kernel and flush /data",
+  "power.restart": "Restart Instance",
+  "power.restartDesc": "Power off cleanly and boot with current settings",
+  "power.forceStop": "Force Stop",
+  "power.forceStopDesc": "Terminate Worker immediately (unsynced changes may be lost)",
+  "power.closeWindowHint": "Closing the GoDesk window terminates the Linux instance; Sync or Poweroff first.",
+
+  // --- activity rail & side panel -------------------------------------------
+  "rail.aria": "Workbench panels",
+  "rail.files": "Files",
+  "rail.ports": "Ports",
+  "rail.storage": "Storage",
+  "rail.settings": "Settings",
+  "sidepanel.collapse": "Collapse panel",
+  "sidepanel.resizeAria": "Resize side panel",
+  "sidepanel.filesTitle": "Files",
+  "sidepanel.portsTitle": "Port Preview",
+  "sidepanel.storageTitle": "Storage & Disk",
+
+  // --- topbar additions -----------------------------------------------------
+  "topbar.distroRemote": "Remote image",
+  "topbar.cancelBoot": "Cancel boot",
+
+  // --- launchpad additions --------------------------------------------------
+  "boot.launchpad.title": "Isolated Linux sandbox in your browser",
+  "boot.launchpad.subtitle": "WebAssembly kernel with local IndexedDB persistence",
+  "boot.launchpad.jspiReady": "JSPI environment ready",
+  "boot.launchpad.jspiMissing": "JSPI unavailable in this browser",
+  "boot.launchpad.jspiChecking": "Checking browser environment…",
+  "boot.launchpad.jspiWarning": "WebAssembly JSPI is missing. Upgrade to Chrome/Edge 137+, Firefox 153+, or Safari 27+ before booting.",
+  "boot.launchpad.bootDistro": "Boot {distro}",
+  "boot.launchpad.allSettings": "All settings",
+  "boot.launchpad.addRemote": "Add remote image",
+  "boot.launchpad.addRemoteDesc": "Configure .erofs / .ext4 URL",
+  "boot.launchpad.alpineMeta": "Built-in · ~4 MiB paged",
+  "boot.launchpad.busyboxMeta": "BusyBox · 0 MiB extra",
+  "boot.launchpad.remoteMeta": "Remote · Range-loaded",
+  "boot.launchpad.configMemory": "Memory",
+  "boot.launchpad.configDisk": "Data disk",
+  "boot.launchpad.configNetwork": "Network",
+  "boot.launchpad.persistent": "Persistent",
+  "boot.launchpad.temporary": "Temporary",
+  "boot.launchpad.openDiagnostics": "View diagnostics",
+
+  // --- files / ports / storage additions ------------------------------------
+  "files.editPath": "Edit path manually",
+  "files.selectedCount": "{count} selected",
+  "files.bootNow": "Boot instance",
+  "files.editor.expand": "Expand editor",
+  "files.editor.collapse": "Back to sidebar",
+  "files.editor.expandedPlaceholder": "Editing {name} in the expanded window.",
+  "ports.bootNow": "Boot instance",
+  "ports.expand": "Expand preview",
+  "ports.collapse": "Back to sidebar",
+  "storage.quota.protected": "Protected",
+  "storage.quota.evictable": "Evictable",
+  "storage.quota.ratio": "{used} / {total}",
+
+  // --- settings tabs & distros additions ------------------------------------
+  "settings.tabsAria": "Settings categories",
+  "settings.tab.general": "General & Terminal",
+  "settings.tab.distros": "Distro Images",
+  "settings.tab.network": "Network & Routes",
+  "settings.tab.diagnostics": "Diagnostics",
+  "settings.tab.about": "About",
+  "settings.distros.builtinTitle": "Built-in images",
+  "settings.distros.builtinTag": "Built-in",
+  "settings.distros.builtinAlpineMeta": "./distros/alpine.erofs · ~4 MiB HTTP Range",
+  "settings.distros.builtinNoneMeta": "Bundled initramfs shell · 0 MiB",
+  "settings.distros.customTitle": "Custom remote images",
+
+  // --- statusbar additions --------------------------------------------------
+  "statusbar.modeShort": "Single-core Worker",
+  "statusbar.closingShort": "Closing interrupts VM",
+  "statusbar.readyShort": "Ready",
+  "statusbar.toggleLangTitle": "Switch interface language (Chinese / English)",
+  "statusbar.modeClickTitle": "Single-core Web Worker (click for diagnostics)",
+  "statusbar.memoryClickTitle": "Kernel memory configuration (click to edit)",
+  "statusbar.networkClickTitle": "Network & Wisp routing (click to configure)",
+  "statusbar.diskClickTitle": "Data disk persistence (click to open Storage panel)"
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -1478,5 +1563,90 @@ export const zhCN = {
   "errors.files.textTooLarge": "文本编辑器的大小上限为 {maxBytes} 字节。",
   "errors.files.textBinary": "{path} 含有 NUL 字节，无法作为文本打开。",
   "errors.files.textReadFailed": "无法读取 {path}：{reason}",
-  "errors.files.textWriteFailed": "无法保存 {path}：{reason}"
+  "errors.files.textWriteFailed": "无法保存 {path}：{reason}",
+
+  // --- power menu -----------------------------------------------------------
+  "power.menuButton": "电源",
+  "power.menuAria": "电源操作",
+  "power.poweroff": "安全关机",
+  "power.poweroffDesc": "优雅关闭内核并刷写 /data",
+  "power.restart": "重启实例",
+  "power.restartDesc": "安全关机后按当前配置重新启动",
+  "power.forceStop": "强制停止",
+  "power.forceStopDesc": "立即终止 Worker（未刷盘改动可能丢失）",
+  "power.closeWindowHint": "关闭 GoDesk 窗口将直接终止 Linux 实例，重要修改请先刷盘或安全关机。",
+
+  // --- activity rail & side panel -------------------------------------------
+  "rail.aria": "工作台面板",
+  "rail.files": "文件",
+  "rail.ports": "端口",
+  "rail.storage": "存储",
+  "rail.settings": "设置",
+  "sidepanel.collapse": "收起侧栏",
+  "sidepanel.resizeAria": "调整侧栏宽度",
+  "sidepanel.filesTitle": "文件浏览",
+  "sidepanel.portsTitle": "端口预览",
+  "sidepanel.storageTitle": "存储与数据盘",
+
+  // --- topbar additions -----------------------------------------------------
+  "topbar.distroRemote": "远程镜像",
+  "topbar.cancelBoot": "取消启动",
+
+  // --- launchpad additions --------------------------------------------------
+  "boot.launchpad.title": "在浏览器中运行独立 Linux 沙箱",
+  "boot.launchpad.subtitle": "WebAssembly 内核与本地持久化",
+  "boot.launchpad.jspiReady": "JSPI 环境就绪",
+  "boot.launchpad.jspiMissing": "浏览器缺少 JSPI 支持",
+  "boot.launchpad.jspiChecking": "正在检测浏览器环境…",
+  "boot.launchpad.jspiWarning": "当前浏览器缺少 WebAssembly JSPI 支持。请先升级至 Chrome/Edge 137+、Firefox 153+ 或 Safari 27+。",
+  "boot.launchpad.bootDistro": "启动 {distro}",
+  "boot.launchpad.allSettings": "高级设置",
+  "boot.launchpad.addRemote": "添加远程镜像",
+  "boot.launchpad.addRemoteDesc": "配置 .erofs / .ext4 URL",
+  "boot.launchpad.alpineMeta": "内置 · ~4 MiB 分页",
+  "boot.launchpad.busyboxMeta": "BusyBox · 0 MiB 额外下载",
+  "boot.launchpad.remoteMeta": "远程 · Range 分块加载",
+  "boot.launchpad.configMemory": "内存",
+  "boot.launchpad.configDisk": "数据盘",
+  "boot.launchpad.configNetwork": "网络",
+  "boot.launchpad.persistent": "持久化",
+  "boot.launchpad.temporary": "临时模式",
+  "boot.launchpad.openDiagnostics": "查看诊断",
+
+  // --- files / ports / storage additions ------------------------------------
+  "files.editPath": "手动输入路径",
+  "files.selectedCount": "已选 {count} 项",
+  "files.bootNow": "启动实例",
+  "files.editor.expand": "放大编辑",
+  "files.editor.collapse": "收回到侧栏",
+  "files.editor.expandedPlaceholder": "正在放大窗口中编辑 {name}。",
+  "ports.bootNow": "启动实例",
+  "ports.expand": "放大预览",
+  "ports.collapse": "收回到侧栏",
+  "storage.quota.protected": "已受保护",
+  "storage.quota.evictable": "可能被回收",
+  "storage.quota.ratio": "{used} / {total}",
+
+  // --- settings tabs & distros additions ------------------------------------
+  "settings.tabsAria": "设置分类",
+  "settings.tab.general": "常规与终端",
+  "settings.tab.distros": "发行版镜像",
+  "settings.tab.network": "网络与路由",
+  "settings.tab.diagnostics": "环境诊断",
+  "settings.tab.about": "关于",
+  "settings.distros.builtinTitle": "内置镜像",
+  "settings.distros.builtinTag": "内置",
+  "settings.distros.builtinAlpineMeta": "./distros/alpine.erofs · 约 4 MiB HTTP Range",
+  "settings.distros.builtinNoneMeta": "内置 initramfs shell · 0 MiB",
+  "settings.distros.customTitle": "自定义远程镜像",
+
+  // --- statusbar additions --------------------------------------------------
+  "statusbar.modeShort": "单核 Worker",
+  "statusbar.closingShort": "关闭窗口将中断实例",
+  "statusbar.readyShort": "就绪",
+  "statusbar.toggleLangTitle": "切换界面语言（中文 / English）",
+  "statusbar.modeClickTitle": "单核 Web Worker（点击查看环境诊断）",
+  "statusbar.memoryClickTitle": "内核内存分配（点击设置）",
+  "statusbar.networkClickTitle": "网络与 Wisp 路由（点击配置）",
+  "statusbar.diskClickTitle": "数据盘持久化（点击打开存储面板）"
 } satisfies Record<MessageKey, string>;

@@ -1,22 +1,52 @@
+// Guest file browser side panel: compact explorer optimized for 260-560px
+// split/overlay sidebars, drag-and-drop uploads, batch actions, and inline/modal
+// text editing.
 import {
-  Fragment, useCallback, useEffect, useRef, useState,
-  type ChangeEvent, type DragEvent, type FormEvent,
+  Fragment,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+  type FormEvent,
 } from "react";
 import type { KernelHandle } from "unkernel/web";
 import { useI18n } from "../i18n/I18nContext";
 import {
-  createDirectory, listDirectory, readPaths, removeEntries, renameEntry, uploadFile,
+  createDirectory,
+  listDirectory,
+  readPaths,
+  removeEntries,
+  renameEntry,
+  uploadFile,
   type DirectoryEntry,
 } from "../runtime/files";
-import ModalFrame from "./ModalFrame";
+import {
+  ArrowUpIcon,
+  DownloadIcon,
+  EyeIcon,
+  EyeOffIcon,
+  FileTextIcon,
+  FolderIcon,
+  FolderPlusIcon,
+  LinkIcon,
+  PencilIcon,
+  PlayIcon,
+  RefreshCwIcon,
+  TrashIcon,
+  UploadIcon,
+} from "./Icons";
 import TextEditorPanel from "./TextEditorPanel";
 
-export interface FileBrowserDialogProps {
-  /** The live kernel handle; null when no VM runs (the dialog then explains why). */
+export interface FileBrowserPanelProps {
+  /** The live kernel handle; null when no VM runs (renders friendly guidance). */
   vm: KernelHandle | null;
-  /** Where browsing starts: "/home/user" for distro images, "/root" for the BusyBox image. */
+  /** Where browsing starts: "/home/user" for distro images, "/root" for BusyBox. */
   defaultDir: string;
-  onClose(): void;
+  /** Current panel width in px (shows Modified column when >= 520). */
+  panelWidth: number;
+  onBoot(): void;
 }
 
 interface UploadProgress {
@@ -98,10 +128,16 @@ function breadcrumbSegments(path: string): { label: string; path: string }[] {
   return crumb;
 }
 
-export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrowserDialogProps) {
+export default function FileBrowserPanel({
+  vm,
+  defaultDir,
+  panelWidth,
+  onBoot,
+}: FileBrowserPanelProps) {
   const { t } = useI18n();
   const [currentDir, setCurrentDir] = useState(defaultDir);
   const [pathInput, setPathInput] = useState(defaultDir);
+  const [pathEditing, setPathEditing] = useState(false);
   const [entries, setEntries] = useState<DirectoryEntry[]>([]);
   const [editingEntry, setEditingEntry] = useState<DirectoryEntry | null>(null);
   const [showHidden, setShowHidden] = useState(false);
@@ -121,11 +157,24 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
   const loadSeq = useRef(0);
   const transferAbortRef = useRef<AbortController | null>(null);
   const dragDepth = useRef(0);
+  const prevVmRef = useRef<KernelHandle | null>(vm);
 
   const busy = managing || upload !== null || download !== null;
   const actionsDisabled = listing || busy;
+  const showModified = panelWidth >= 520;
 
   useEffect(() => () => transferAbortRef.current?.abort(), [vm]);
+
+  useEffect(() => {
+    if (!vm) {
+      setEditingEntry(null);
+      setPathEditing(false);
+    } else if (prevVmRef.current === null) {
+      setCurrentDir(defaultDir);
+      setPathInput(defaultDir);
+    }
+    prevVmRef.current = vm;
+  }, [vm, defaultDir]);
 
   // One listing per directory/visibility change, with the latest request only.
   useEffect(() => {
@@ -161,6 +210,7 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
     setEditingEntry(null);
     setCurrentDir(next);
     setPathInput(next);
+    setPathEditing(false);
     setActionError(null);
     setNotice(null);
   }, []);
@@ -275,9 +325,10 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
     } else if (uploaded > 0) {
       setNotice({
         tone: "success",
-        message: uploaded === 1
-          ? t("files.uploadedOne", { dir: currentDir })
-          : t("files.uploadedMany", { count: uploaded, dir: currentDir }),
+        message:
+          uploaded === 1
+            ? t("files.uploadedOne", { dir: currentDir })
+            : t("files.uploadedMany", { count: uploaded, dir: currentDir }),
       });
     }
     if (failures.length > 0) {
@@ -294,7 +345,7 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
 
   const handleFileInput = (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
-    event.target.value = ""; // the same file can be picked again
+    event.target.value = "";
     void handleUpload(files);
   };
 
@@ -351,7 +402,6 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
       refresh();
     } catch (error) {
       setActionError(errorMessage(error));
-      // A batch delete may have removed some entries before it failed.
       if (action.kind === "delete") refresh();
     } finally {
       setManaging(false);
@@ -370,147 +420,177 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
     changeSelection(next);
   };
 
+  if (!vm) {
+    return (
+      <div className="panel-empty-state">
+        <span className="panel-empty-icon" aria-hidden="true">
+          <FolderIcon size={28} />
+        </span>
+        <strong className="panel-empty-title">{t("files.needsVmTitle")}</strong>
+        <p className="panel-empty-desc">{t("files.needsVmBody")}</p>
+        <button type="button" className="btn btn-sm btn-primary" onClick={onBoot}>
+          <PlayIcon size={13} />
+          <span>{t("files.bootNow")}</span>
+        </button>
+      </div>
+    );
+  }
+
+  if (editingEntry) {
+    return (
+      <TextEditorPanel
+        key={editingEntry.path}
+        vm={vm}
+        filePath={editingEntry.path}
+        fileName={editingEntry.name}
+        onSaved={refresh}
+        onClose={() => setEditingEntry(null)}
+      />
+    );
+  }
+
   const allSelected = entries.length > 0 && selectedPaths.size === entries.length;
   const transfer = upload ?? download;
   const bytes = upload?.sent ?? download?.received ?? 0;
   const total = transfer?.total ?? null;
-  const percent = total === null
-    ? undefined
-    : total === 0 ? 100 : Math.min(100, Math.round((bytes / total) * 100));
+  const percent =
+    total === null
+      ? undefined
+      : total === 0
+        ? 100
+        : Math.min(100, Math.round((bytes / total) * 100));
   const crumbs = breadcrumbSegments(currentDir);
   const parentDisabled = busy || currentDir === "/";
 
-  const footer = (
-    <button type="button" className="btn" onClick={onClose}>
-      {t("common.close")}
-    </button>
-  );
+  return (
+    <div className="explorer-panel">
+      <div className="explorer-header">
+        <div className="explorer-crumb-row">
+          <nav className="breadcrumbs" aria-label={t("files.breadcrumbsAria")}>
+            {crumbs.map((crumb, index) => {
+              const last = index === crumbs.length - 1;
+              return (
+                <Fragment key={crumb.path}>
+                  {index > 0 ? (
+                    <span className="crumb-sep" aria-hidden="true">
+                      /
+                    </span>
+                  ) : null}
+                  {last ? (
+                    <span className="crumb is-current" aria-current="location" title={crumb.path}>
+                      {crumb.label}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="crumb"
+                      disabled={busy}
+                      onClick={() => navigate(crumb.path)}
+                      title={t("files.goTo", { path: crumb.path })}
+                    >
+                      {crumb.label}
+                    </button>
+                  )}
+                </Fragment>
+              );
+            })}
+          </nav>
 
-  if (!vm) {
-    return (
-      <ModalFrame
-        id="dialog-files-title"
-        title={t("files.title")}
-        subtitle={t("files.subtitleNoVm")}
-        size="lg"
-        footer={footer}
-        onClose={onClose}
-      >
-        <div className="dialog-empty">
-          <strong>{t("files.needsVmTitle")}</strong>
-          <p>{t("files.needsVmBody")}</p>
+          <button
+            type="button"
+            className={`btn-icon-quiet${pathEditing ? " is-active" : ""}`}
+            aria-label={t("files.editPath")}
+            aria-expanded={pathEditing}
+            title={t("files.editPath")}
+            onClick={() => {
+              setPathInput(currentDir);
+              setPathEditing((current) => !current);
+            }}
+          >
+            <PencilIcon size={13} />
+          </button>
         </div>
-      </ModalFrame>
-    );
-  }
 
-  const content = editingEntry ? (
-    <TextEditorPanel
-      key={editingEntry.path}
-      vm={vm}
-      filePath={editingEntry.path}
-      fileName={editingEntry.name}
-      onSaved={refresh}
-      onClose={() => setEditingEntry(null)}
-    />
-  ) : (
-    <>
-      <div className="file-toolbar">
-        <nav className="breadcrumbs" aria-label={t("files.breadcrumbsAria")}>
-          {crumbs.map((crumb, index) => {
-            const last = index === crumbs.length - 1;
-            return (
-              <Fragment key={crumb.path}>
-                {index > 0 ? (
-                  <span className="crumb-sep" aria-hidden="true">
-                    ›
-                  </span>
-                ) : null}
-                {last ? (
-                  <span className="crumb is-current" aria-current="location">
-                    {crumb.label}
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    className="crumb"
-                    disabled={busy}
-                    onClick={() => navigate(crumb.path)}
-                    title={t("files.goTo", { path: crumb.path })}
-                  >
-                    {crumb.label}
-                  </button>
-                )}
-              </Fragment>
-            );
-          })}
-        </nav>
-        <div className="button-row">
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={parentDisabled}
-            onClick={() => navigate(normalizePath("..", currentDir))}
-            title={t("files.parentTitle")}
-          >
-            ..
-          </button>
-          <label className="checkbox-row" title={t("files.hiddenTitle")}>
+        {pathEditing ? (
+          <form className="path-form" onSubmit={handleGo}>
+            <label className="visually-hidden" htmlFor="panel-files-path">
+              {t("files.pathLabel")}
+            </label>
             <input
-              type="checkbox"
-              checked={showHidden}
-              disabled={actionsDisabled}
-              onChange={(event) => setShowHidden(event.target.checked)}
+              id="panel-files-path"
+              className="input input-mono path-input"
+              value={pathInput}
+              autoFocus
+              spellCheck={false}
+              autoComplete="off"
+              placeholder="/home/user"
+              onChange={(event) => setPathInput(event.target.value)}
+              aria-invalid={listError !== null}
             />
-            <span>{t("files.showHidden")}</span>
-          </label>
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={actionsDisabled}
-            onClick={refresh}
-            title={t("files.refreshTitle")}
-          >
-            {listing ? t("files.refreshing") : t("files.refresh")}
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm btn-accent"
-            disabled={busy}
-            onClick={() => fileInputRef.current?.click()}
-            title={t("files.uploadTitle", { dir: currentDir })}
-          >
-            {t("files.upload")}
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={actionsDisabled}
-            aria-expanded={action?.kind === "mkdir"}
-            onClick={() => openAction(action?.kind === "mkdir" ? null : { kind: "mkdir", name: "" })}
-          >
-            {t("files.newFolder")}
-          </button>
-          {selectedPaths.size > 0 ? (
-            <>
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={actionsDisabled}
-                onClick={() => void handleDownload([...selectedPaths])}
-              >
-                {t("files.downloadSelected")}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-danger"
-                disabled={actionsDisabled}
-                onClick={() => openAction({ kind: "delete", paths: [...selectedPaths] })}
-              >
-                {t("files.deleteSelected")}
-              </button>
-            </>
-          ) : null}
+            <button type="submit" className="btn btn-sm" disabled={busy}>
+              {t("files.go")}
+            </button>
+          </form>
+        ) : null}
+
+        <div className="explorer-toolbar">
+          <div className="explorer-tool-group">
+            <button
+              type="button"
+              className="btn btn-sm btn-icon"
+              disabled={parentDisabled}
+              onClick={() => navigate(normalizePath("..", currentDir))}
+              aria-label={t("files.parentTitle")}
+              title={t("files.parentTitle")}
+            >
+              <ArrowUpIcon size={14} />
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-icon"
+              disabled={actionsDisabled}
+              aria-label={t("files.newFolder")}
+              aria-expanded={action?.kind === "mkdir"}
+              title={t("files.newFolder")}
+              onClick={() =>
+                openAction(action?.kind === "mkdir" ? null : { kind: "mkdir", name: "" })
+              }
+            >
+              <FolderPlusIcon size={14} />
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-icon"
+              disabled={busy}
+              aria-label={t("files.upload")}
+              title={t("files.uploadTitle", { dir: currentDir })}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <UploadIcon size={14} />
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm btn-icon${showHidden ? " is-active" : ""}`}
+              disabled={actionsDisabled}
+              aria-label={t("files.showHidden")}
+              aria-pressed={showHidden}
+              title={t("files.hiddenTitle")}
+              onClick={() => setShowHidden((current) => !current)}
+            >
+              {showHidden ? <EyeIcon size={14} /> : <EyeOffIcon size={14} />}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-icon"
+              disabled={actionsDisabled}
+              aria-label={t("files.refresh")}
+              title={t("files.refreshTitle")}
+              onClick={refresh}
+            >
+              <RefreshCwIcon size={14} className={listing ? "is-spinning" : undefined} />
+            </button>
+          </div>
+
           <input
             ref={fileInputRef}
             className="visually-hidden"
@@ -521,29 +601,42 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
             aria-hidden="true"
           />
         </div>
+
+        {selectedPaths.size > 0 ? (
+          <div className="explorer-batch-bar">
+            <span className="explorer-batch-count">
+              {t("files.selectedCount", { count: selectedPaths.size })}
+            </span>
+            <div className="button-row">
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={actionsDisabled}
+                onClick={() => void handleDownload([...selectedPaths])}
+              >
+                <DownloadIcon size={13} />
+                <span>.tar.gz</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-danger"
+                disabled={actionsDisabled}
+                onClick={() => openAction({ kind: "delete", paths: [...selectedPaths] })}
+              >
+                <TrashIcon size={13} />
+                <span>{t("files.delete")}</span>
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
 
-      <form className="path-form" onSubmit={handleGo}>
-        <label className="visually-hidden" htmlFor="dialog-files-path">
-          {t("files.pathLabel")}
-        </label>
-        <input
-          id="dialog-files-path"
-          className="input input-mono path-input"
-          value={pathInput}
-          spellCheck={false}
-          autoComplete="off"
-          placeholder="/home/user"
-          onChange={(event) => setPathInput(event.target.value)}
-          aria-invalid={listError !== null}
-        />
-        <button type="submit" className="btn" disabled={busy}>
-          {t("files.go")}
-        </button>
-      </form>
-
       {action?.kind === "delete" ? (
-        <form className="confirm-box" onSubmit={handleFileAction} aria-labelledby="files-delete-confirm">
+        <form
+          className="confirm-box"
+          onSubmit={handleFileAction}
+          aria-labelledby="files-delete-confirm"
+        >
           <p id="files-delete-confirm">
             {action.name
               ? t("files.confirmDeleteOne", { name: action.name })
@@ -553,7 +646,13 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
             <button type="submit" className="btn btn-sm btn-danger" disabled={actionsDisabled}>
               {t("files.delete")}
             </button>
-            <button type="button" className="btn btn-sm" autoFocus disabled={busy} onClick={() => openAction(null)}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              autoFocus
+              disabled={busy}
+              onClick={() => openAction(null)}
+            >
               {t("common.cancel")}
             </button>
           </div>
@@ -565,7 +664,9 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
           onSubmit={handleFileAction}
         >
           <label htmlFor="files-edit-name">
-            {action.kind === "mkdir" ? t("files.folderName") : t("files.renameName", { name: action.entry.name })}
+            {action.kind === "mkdir"
+              ? t("files.folderName")
+              : t("files.renameName", { name: action.entry.name })}
           </label>
           <div className="file-edit-controls">
             <input
@@ -579,10 +680,15 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
               spellCheck={false}
               autoComplete="off"
             />
-            <button type="submit" className="btn btn-sm btn-accent" disabled={actionsDisabled}>
+            <button type="submit" className="btn btn-sm btn-primary" disabled={actionsDisabled}>
               {t(action.kind === "mkdir" ? "files.create" : "files.rename")}
             </button>
-            <button type="button" className="btn btn-sm" disabled={busy} onClick={() => openAction(null)}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={busy}
+              onClick={() => openAction(null)}
+            >
               {t("common.cancel")}
             </button>
           </div>
@@ -597,7 +703,9 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
             </span>
             <span className="transfer-count">
               {upload
-                ? upload.count > 1 ? `${upload.index}/${upload.count}` : t("files.uploading")
+                ? upload.count > 1
+                  ? `${upload.index}/${upload.count}`
+                  : t("files.uploading")
                 : t("files.downloading")}
             </span>
             <button
@@ -640,7 +748,10 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
         </p>
       ) : null}
       {notice ? (
-        <p className={notice.tone === "success" ? "dialog-note is-good" : "dialog-note"} role="status">
+        <p
+          className={notice.tone === "success" ? "dialog-note is-good" : "dialog-note"}
+          role="status"
+        >
           {notice.message}
         </p>
       ) : null}
@@ -655,7 +766,7 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
         {listing && entries.length === 0 ? (
           <div className="file-state">
             <span className="spinner spinner-sm" aria-hidden="true" />
-            {t("files.listing", { dir: currentDir })}
+            <span>{t("files.listing", { dir: currentDir })}</span>
           </div>
         ) : null}
 
@@ -674,147 +785,141 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
         ) : null}
 
         {entries.length > 0 ? (
-          <div className="file-table-wrap">
-            <table className="file-table">
-              <caption className="visually-hidden">
-                {t("files.caption", { dir: currentDir })}
-              </caption>
-              <thead>
-                <tr>
-                  <th scope="col" className="file-select-cell">
+          <div className="explorer-list-wrap">
+            <div className="explorer-list-head">
+              <input
+                type="checkbox"
+                aria-label={t("files.selectAll")}
+                checked={allSelected}
+                ref={(checkbox) => {
+                  if (checkbox) checkbox.indeterminate = !allSelected && selectedPaths.size > 0;
+                }}
+                disabled={actionsDisabled}
+                onChange={(event) => {
+                  changeSelection(
+                    new Set(event.target.checked ? entries.map(({ path }) => path) : []),
+                  );
+                }}
+              />
+              <span className="explorer-head-name">{t("common.name")}</span>
+              {showModified ? (
+                <span className="explorer-head-mtime">{t("common.modified")}</span>
+              ) : null}
+              <span className="explorer-head-size">{t("common.size")}</span>
+            </div>
+
+            <ul className="explorer-list" aria-label={t("files.caption", { dir: currentDir })}>
+              {entries.map((entry) => {
+                const navigable = entry.kind === "dir" || entry.kind === "symlink";
+                const editable = entry.kind === "file";
+                const selected = selectedPaths.has(entry.path);
+                return (
+                  <li
+                    key={entry.path}
+                    className={`explorer-row${selected ? " is-selected" : ""}`}
+                  >
                     <input
                       type="checkbox"
-                      aria-label={t("files.selectAll")}
-                      checked={allSelected}
-                      ref={(checkbox) => {
-                        if (checkbox) checkbox.indeterminate = !allSelected && selectedPaths.size > 0;
-                      }}
+                      aria-label={t("files.selectEntry", { name: entry.name })}
+                      checked={selected}
                       disabled={actionsDisabled}
-                      onChange={(event) => {
-                        changeSelection(new Set(event.target.checked ? entries.map(({ path }) => path) : []));
-                      }}
+                      onChange={(event) => togglePath(entry.path, event.target.checked)}
                     />
-                  </th>
-                  <th scope="col">{t("common.name")}</th>
-                  <th scope="col" className="file-size-col">{t("common.size")}</th>
-                  <th scope="col" className="file-modified-col">{t("common.modified")}</th>
-                  <th scope="col" className="file-actions-col">
-                    <span className="visually-hidden">{t("common.actions")}</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {entries.map((entry) => {
-                  const navigable = entry.kind === "dir" || entry.kind === "symlink";
-                  const editable = entry.kind === "file";
-                  return (
-                    <tr key={entry.path} className="file-row">
-                      <td className="file-select-cell">
-                        <input
-                          type="checkbox"
-                          aria-label={t("files.selectEntry", { name: entry.name })}
-                          checked={selectedPaths.has(entry.path)}
-                          disabled={actionsDisabled}
-                          onChange={(event) => togglePath(entry.path, event.target.checked)}
-                        />
-                      </td>
-                      <td className="file-name-cell">
-                        {navigable || editable ? (
-                          <button
-                            type="button"
-                            className="file-open"
-                            disabled={actionsDisabled}
-                            onClick={() => editable ? setEditingEntry(entry) : navigate(entry.path)}
-                            title={
-                              editable ? t("files.editor.open")
-                                : entry.kind === "symlink" ? t("files.symlinkTitle") : t("files.dirTitle")
-                            }
-                          >
-                            <span className={`file-icon is-${entry.kind}`} aria-hidden="true">
-                              {editable ? "·" : entry.kind === "symlink" ? "↗" : "▸"}
-                            </span>
-                            <span className="file-name">{entry.name}</span>
-                          </button>
-                        ) : (
-                          <span className="file-open is-static">
-                            <span className={`file-icon is-${entry.kind}`} aria-hidden="true">
-                              ·
-                            </span>
-                            <span className="file-name">{entry.name}</span>
-                          </span>
-                        )}
-                      </td>
-                      <td className="file-meta">
-                        {entry.kind === "dir" ? "—" : formatBytes(entry.size)}
-                      </td>
-                      <td className="file-meta">{formatTime(entry.mtime)}</td>
-                      <td className="file-actions">
-                        {entry.kind === "other" ? null : (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={actionsDisabled}
-                            onClick={() => void handleDownload([entry.path])}
-                            aria-label={
-                              entry.kind === "dir"
-                                ? t("files.downloadAriaDir", { name: entry.name })
-                                : t("files.downloadAria", { name: entry.name })
-                            }
-                            title={
-                              entry.kind === "dir"
-                                ? t("files.downloadDirTitle")
-                                : t("files.downloadFileTitle")
-                            }
-                          >
-                            {entry.kind === "dir" ? t("files.downloadTar") : t("files.download")}
-                          </button>
-                        )}
+
+                    {navigable || editable ? (
+                      <button
+                        type="button"
+                        className="explorer-entry-btn"
+                        disabled={actionsDisabled}
+                        onClick={() => (editable ? setEditingEntry(entry) : navigate(entry.path))}
+                        title={entry.name}
+                      >
+                        <span className={`file-icon is-${entry.kind}`} aria-hidden="true">
+                          {entry.kind === "dir" ? (
+                            <FolderIcon size={14} />
+                          ) : entry.kind === "symlink" ? (
+                            <LinkIcon size={14} />
+                          ) : (
+                            <FileTextIcon size={14} />
+                          )}
+                        </span>
+                        <span className="explorer-entry-name">{entry.name}</span>
+                      </button>
+                    ) : (
+                      <span className="explorer-entry-btn is-static" title={entry.name}>
+                        <span className="file-icon is-other" aria-hidden="true">
+                          <FileTextIcon size={14} />
+                        </span>
+                        <span className="explorer-entry-name">{entry.name}</span>
+                      </span>
+                    )}
+
+                    {showModified ? (
+                      <span className="explorer-entry-mtime">{formatTime(entry.mtime)}</span>
+                    ) : null}
+
+                    <span className="explorer-entry-size">
+                      {entry.kind === "dir" ? "—" : formatBytes(entry.size)}
+                    </span>
+
+                    <div className="explorer-row-actions">
+                      {entry.kind !== "other" ? (
                         <button
                           type="button"
-                          className="btn btn-sm"
+                          className="btn-icon-quiet"
                           disabled={actionsDisabled}
-                          aria-label={t("files.renameAria", { name: entry.name })}
-                          onClick={() => openAction({ kind: "rename", entry, name: entry.name })}
+                          onClick={() => void handleDownload([entry.path])}
+                          aria-label={
+                            entry.kind === "dir"
+                              ? t("files.downloadAriaDir", { name: entry.name })
+                              : t("files.downloadAria", { name: entry.name })
+                          }
+                          title={
+                            entry.kind === "dir"
+                              ? t("files.downloadDirTitle")
+                              : t("files.downloadFileTitle")
+                          }
                         >
-                          {t("files.rename")}
+                          <DownloadIcon size={13} />
                         </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={actionsDisabled}
-                          aria-label={t("files.deleteAria", { name: entry.name })}
-                          onClick={() => openAction({ kind: "delete", paths: [entry.path], name: entry.name })}
-                        >
-                          {t("files.delete")}
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="btn-icon-quiet"
+                        disabled={actionsDisabled}
+                        aria-label={t("files.renameAria", { name: entry.name })}
+                        title={t("files.rename")}
+                        onClick={() => openAction({ kind: "rename", entry, name: entry.name })}
+                      >
+                        <PencilIcon size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-icon-quiet is-danger"
+                        disabled={actionsDisabled}
+                        aria-label={t("files.deleteAria", { name: entry.name })}
+                        title={t("files.delete")}
+                        onClick={() =>
+                          openAction({ kind: "delete", paths: [entry.path], name: entry.name })
+                        }
+                      >
+                        <TrashIcon size={13} />
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         ) : null}
-        <p className="dialog-hint">{t("files.hint", { dir: currentDir })}</p>
+
+        <p className="panel-hint">{t("files.hint", { dir: currentDir })}</p>
         {dragging && !busy ? (
           <div className="drop-overlay file-drop-overlay" aria-hidden="true">
             {t("files.dropHere", { dir: currentDir })}
           </div>
         ) : null}
       </div>
-    </>
-  );
-
-  return (
-    <ModalFrame
-      id="dialog-files-title"
-      title={t("files.title")}
-      subtitle={editingEntry ? undefined : t("files.subtitle")}
-      size="lg"
-      footer={footer}
-      onClose={onClose}
-    >
-      {content}
-    </ModalFrame>
+    </div>
   );
 }

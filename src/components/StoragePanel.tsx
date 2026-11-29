@@ -1,7 +1,5 @@
-// Data disk & storage dialog (spec 5.4 / Task 5): IndexedDB quota and
-// persistence, the live disk mode, a manual vm.sync(), .kwsparse.gz export,
-// and import/reset with an explicit inline confirmation. Import, reset and
-// export-from-storage only run while no guest owns the disk.
+// Data disk & storage side panel: browser quota progress bar, live disk mode,
+// manual vm.sync(), and vertically stacked .kwsparse.gz backup/import/reset.
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useI18n } from "../i18n/I18nContext";
 import type { TFunction } from "../i18n/translate";
@@ -14,12 +12,11 @@ import {
   storageState,
   type StorageState,
 } from "../runtime/storage";
-import ModalFrame from "./ModalFrame";
+import { DownloadIcon, RefreshCwIcon, TrashIcon, UploadIcon } from "./Icons";
 
-export interface StorageDialogProps {
+export interface StoragePanelProps {
   snapshot: KernelSnapshotState;
   preferences: Preferences;
-  onClose(): void;
 }
 
 interface Message {
@@ -86,13 +83,7 @@ function describeDiskMode(
   };
 }
 
-function persistedLabel(storage: StorageState | null, t: TFunction): string {
-  if (!storage) return t("storage.persisted.reading");
-  if (storage.persisted === undefined) return t("storage.persisted.unavailable");
-  return storage.persisted ? t("common.yes") : t("common.no");
-}
-
-export default function StorageDialog({ snapshot, preferences, onClose }: StorageDialogProps) {
+export default function StoragePanel({ snapshot, preferences }: StoragePanelProps) {
   const { t } = useI18n();
   const [storage, setStorage] = useState<StorageState | null>(null);
   const [storageBusy, setStorageBusy] = useState(false);
@@ -114,40 +105,34 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
   const canTouchStoredDisk = !lifecycleBusy;
   const storageUnavailable = storage !== null && storage.persisted === undefined;
 
-  const refreshStorage = useCallback(async (ask = false) => {
-    setStorageBusy(true);
-    if (ask) setMessage(null);
-    try {
-      const next = await storageState(ask ? { ask: true } : {});
-      setStorage(next);
-      if (ask) {
-        if (next.persisted === undefined) {
-          setMessage({
-            tone: "bad",
-            text: t("storage.msg.persistUnsupported"),
-          });
-        } else if (next.persisted) {
-          setMessage({
-            tone: "good",
-            text: t("storage.msg.persistGranted"),
-          });
-        } else {
-          setMessage({
-            tone: "bad",
-            text: t("storage.msg.persistDeclined"),
-          });
+  const refreshStorage = useCallback(
+    async (ask = false) => {
+      setStorageBusy(true);
+      if (ask) setMessage(null);
+      try {
+        const next = await storageState(ask ? { ask: true } : {});
+        setStorage(next);
+        if (ask) {
+          if (next.persisted === undefined) {
+            setMessage({ tone: "bad", text: t("storage.msg.persistUnsupported") });
+          } else if (next.persisted) {
+            setMessage({ tone: "good", text: t("storage.msg.persistGranted") });
+          } else {
+            setMessage({ tone: "bad", text: t("storage.msg.persistDeclined") });
+          }
         }
+      } catch (error) {
+        setStorage({});
+        setMessage({
+          tone: "bad",
+          text: t("storage.msg.storageReadFailed", { detail: errorMessage(error) }),
+        });
+      } finally {
+        setStorageBusy(false);
       }
-    } catch (error) {
-      setStorage({});
-      setMessage({
-        tone: "bad",
-        text: t("storage.msg.storageReadFailed", { detail: errorMessage(error) }),
-      });
-    } finally {
-      setStorageBusy(false);
-    }
-  }, [t]);
+    },
+    [t],
+  );
 
   useEffect(() => {
     void refreshStorage(false);
@@ -161,14 +146,8 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
       const ok = await kernelController.sync();
       setMessage(
         ok
-          ? {
-              tone: "good",
-              text: t("storage.msg.syncOk"),
-            }
-          : {
-              tone: "bad",
-              text: t("storage.msg.syncNoConfirm"),
-            },
+          ? { tone: "good", text: t("storage.msg.syncOk") }
+          : { tone: "bad", text: t("storage.msg.syncNoConfirm") },
       );
     } catch (error) {
       setMessage({
@@ -267,10 +246,7 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
     try {
       await resetStoredDataDisk();
       setPendingReset(false);
-      setMessage({
-        tone: "good",
-        text: t("storage.msg.resetDone"),
-      });
+      setMessage({ tone: "good", text: t("storage.msg.resetDone") });
       await refreshStorage(false);
     } catch (error) {
       setMessage({
@@ -293,22 +269,15 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
         ? t("storage.backup.stoppedBooting")
         : t("storage.backup.stoppedRunning");
 
+  const usage = storage?.usage ?? 0;
+  const quota = storage?.quota ?? 0;
+  const usagePct =
+    storage?.usage !== undefined && storage?.quota && storage.quota > 0
+      ? Math.min(100, Math.max(2, Math.round((usage / quota) * 100)))
+      : 0;
+
   return (
-    <ModalFrame
-      id="dialog-storage-title"
-      title={t("storage.title")}
-      subtitle={t("storage.subtitle")}
-      size="lg"
-      onClose={onClose}
-      footer={
-        <>
-          <span className="modal-foot-note">{t("storage.footNote")}</span>
-          <button type="button" className="btn" onClick={onClose}>
-            {t("common.close")}
-          </button>
-        </>
-      }
-    >
+    <div className="storage-panel">
       {message ? (
         <p
           className={
@@ -324,119 +293,123 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
         </p>
       ) : null}
 
-      <section className="dialog-section" aria-labelledby="storage-quota-title">
-        <div className="dialog-section-head">
-          <h3 className="dialog-section-title" id="storage-quota-title">
+      <section className="panel-card" aria-labelledby="storage-quota-title">
+        <div className="panel-card-head">
+          <h3 className="panel-card-title" id="storage-quota-title">
             {t("storage.quota.title")}
           </h3>
           <button
             type="button"
-            className="btn btn-sm btn-quiet"
+            className="btn-icon-quiet"
             disabled={storageBusy}
+            aria-label={t("storage.quota.refresh")}
+            title={t("storage.quota.refresh")}
             onClick={() => void refreshStorage(false)}
           >
-            {storageBusy ? t("storage.quota.reading") : t("storage.quota.refresh")}
+            <RefreshCwIcon size={13} className={storageBusy ? "is-spinning" : undefined} />
           </button>
         </div>
 
-        <div className="stat-grid">
-          <div className="stat-card">
-            <span className="stat-label">{t("storage.quota.usage")}</span>
-            <span className="stat-value">{storage ? formatBytes(storage.usage) : "…"}</span>
-            <span className="stat-detail">{t("storage.quota.usageDetail")}</span>
-          </div>
-          <div className="stat-card">
-            <span className="stat-label">{t("storage.quota.quota")}</span>
-            <span className="stat-value">{storage ? formatBytes(storage.quota) : "…"}</span>
-            <span className="stat-detail">{t("storage.quota.quotaDetail")}</span>
-          </div>
-          <div className="stat-card">
-            <span className="stat-label">{t("storage.quota.persisted")}</span>
-            <span className="stat-value">{persistedLabel(storage, t)}</span>
-            <span className="stat-detail">
-              {storage === null
-                ? t("storage.quota.persistedDetailReading")
-                : storage.persisted === true
-                  ? t("storage.quota.persistedDetailGranted")
-                  : storage.persisted === undefined
-                    ? t("storage.quota.persistedDetailUnavailable")
-                    : t("storage.quota.persistedDetailEvictable")}
-            </span>
-          </div>
-        </div>
-
-        <div className="button-row" style={{ marginTop: 10 }}>
-          <button
-            type="button"
-            className="btn btn-accent"
-            disabled={storageBusy || storageUnavailable || storage?.persisted === true}
-            onClick={() => void refreshStorage(true)}
-            title={
-              storage?.persisted === true
-                ? t("storage.quota.requestAlready")
-                : storageUnavailable
-                  ? t("storage.quota.requestUnsupported")
-                  : t("storage.quota.requestTitle")
-            }
-          >
-            {t("storage.quota.request")}
-          </button>
-        </div>
-        <p className="dialog-hint">{t("storage.quota.hint")}</p>
-      </section>
-
-      <section className="dialog-section" aria-labelledby="storage-disk-title">
-        <h3 className="dialog-section-title" id="storage-disk-title">
-          {t("storage.disk.title")}
-        </h3>
-        <div className="mode-line">
-          <span className={`tag ${mode.tone}`.trim()}>{mode.label}</span>
-          <span className="disk-meta">
-            {dataDisk
-              ? t("storage.disk.meta", {
-                  index: dataDisk.index,
-                  size: formatBytes(dataDisk.sizeBytes),
-                  blocks: dataDisk.overlayBlocks ?? 0,
+        <div className="quota-summary">
+          <span className="quota-ratio">
+            {storage
+              ? t("storage.quota.ratio", {
+                  used: formatBytes(storage.usage),
+                  total: formatBytes(storage.quota),
                 })
-              : t("storage.disk.none")}
+              : "…"}
+          </span>
+          <span
+            className={`tag ${
+              storage?.persisted === true
+                ? "tag-good"
+                : storage?.persisted === false
+                  ? "tag-warn"
+                  : ""
+            }`.trim()}
+          >
+            {storage === null
+              ? t("storage.persisted.reading")
+              : storage.persisted === true
+                ? t("storage.quota.protected")
+                : storage.persisted === undefined
+                  ? t("storage.persisted.unavailable")
+                  : t("storage.quota.evictable")}
           </span>
         </div>
-        <p className="dialog-hint">{mode.detail}</p>
+
+        <div className="quota-bar" aria-hidden="true">
+          <div className="quota-bar-fill" style={{ width: `${usagePct}%` }} />
+        </div>
+
+        <button
+          type="button"
+          className="btn btn-sm btn-block"
+          disabled={storageBusy || storageUnavailable || storage?.persisted === true}
+          onClick={() => void refreshStorage(true)}
+          title={
+            storage?.persisted === true
+              ? t("storage.quota.requestAlready")
+              : storageUnavailable
+                ? t("storage.quota.requestUnsupported")
+                : t("storage.quota.requestTitle")
+          }
+        >
+          {t("storage.quota.request")}
+        </button>
+        <p className="panel-hint">{t("storage.quota.hint")}</p>
+      </section>
+
+      <section className="panel-card" aria-labelledby="storage-disk-title">
+        <div className="panel-card-head">
+          <h3 className="panel-card-title" id="storage-disk-title">
+            {t("storage.disk.title")}
+          </h3>
+          <span className={`tag ${mode.tone}`.trim()}>{mode.label}</span>
+        </div>
+
+        <p className="disk-meta">
+          {dataDisk
+            ? t("storage.disk.meta", {
+                index: dataDisk.index,
+                size: formatBytes(dataDisk.sizeBytes),
+                blocks: dataDisk.overlayBlocks ?? 0,
+              })
+            : t("storage.disk.none")}
+        </p>
+        <p className="panel-hint">{mode.detail}</p>
+
         {snapshot.notice ? (
           <div className="dialog-notice is-warn" role="status">
             {snapshot.notice}
           </div>
         ) : null}
 
-        <div className="button-row" style={{ marginTop: 12 }}>
-          <button
-            type="button"
-            className="btn"
-            disabled={!running || syncing || exporting || transferBusy}
-            onClick={() => void handleSync()}
-            title={
-              running
-                ? t("storage.disk.syncTitleRunning")
-                : t("storage.disk.syncTitleIdle")
-            }
-          >
-            {syncing ? t("storage.disk.syncing") : t("storage.disk.sync")}
-          </button>
-          {!running ? (
-            <span className="dialog-hint">{t("storage.disk.syncNotRunning")}</span>
-          ) : null}
-        </div>
+        <button
+          type="button"
+          className="btn btn-sm btn-block"
+          disabled={!running || syncing || exporting || transferBusy}
+          onClick={() => void handleSync()}
+          title={
+            running ? t("storage.disk.syncTitleRunning") : t("storage.disk.syncTitleIdle")
+          }
+        >
+          <RefreshCwIcon size={13} className={syncing ? "is-spinning" : undefined} />
+          <span>{syncing ? t("storage.disk.syncing") : t("storage.disk.sync")}</span>
+        </button>
+        {!running ? <p className="panel-hint">{t("storage.disk.syncNotRunning")}</p> : null}
       </section>
 
-      <section className="dialog-section" aria-labelledby="storage-backup-title">
-        <h3 className="dialog-section-title" id="storage-backup-title">
+      <section className="panel-card" aria-labelledby="storage-backup-title">
+        <h3 className="panel-card-title" id="storage-backup-title">
           {t("storage.backup.title")}
         </h3>
-        <p className="dialog-hint">{t("storage.backup.hint")}</p>
-        <div className="button-row" style={{ marginTop: 10 }}>
+        <p className="panel-hint">{t("storage.backup.hint")}</p>
+
+        <div className="storage-action-stack">
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn btn-sm btn-primary btn-block"
             disabled={exporting || syncing || transferBusy || shuttingDown || booting}
             onClick={() => void handleExport()}
             title={
@@ -447,24 +420,28 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
                   : t("storage.backup.exportTitleStopped")
             }
           >
-            {exporting ? t("storage.backup.exporting") : t("storage.backup.export")}
+            <DownloadIcon size={13} />
+            <span>
+              {exporting ? t("storage.backup.exporting") : t("storage.backup.export")}
+            </span>
           </button>
+
           <button
             type="button"
-            className="btn"
+            className="btn btn-sm btn-block"
             disabled={transferBusy || !canTouchStoredDisk}
             onClick={() => importInputRef.current?.click()}
             title={
-              canTouchStoredDisk
-                ? t("storage.backup.importTitle")
-                : t("storage.backup.stopFirst")
+              canTouchStoredDisk ? t("storage.backup.importTitle") : t("storage.backup.stopFirst")
             }
           >
-            {t("storage.backup.import")}
+            <UploadIcon size={13} />
+            <span>{t("storage.backup.import")}</span>
           </button>
+
           <button
             type="button"
-            className="btn btn-danger"
+            className="btn btn-sm btn-danger btn-block"
             disabled={transferBusy || !canTouchStoredDisk}
             onClick={() => {
               setPendingImport(null);
@@ -472,13 +449,13 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
               setMessage(null);
             }}
             title={
-              canTouchStoredDisk
-                ? t("storage.backup.resetTitle")
-                : t("storage.backup.stopFirst")
+              canTouchStoredDisk ? t("storage.backup.resetTitle") : t("storage.backup.stopFirst")
             }
           >
-            {t("storage.backup.reset")}
+            <TrashIcon size={13} />
+            <span>{t("storage.backup.reset")}</span>
           </button>
+
           <input
             ref={importInputRef}
             className="visually-hidden"
@@ -489,10 +466,11 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
             aria-hidden="true"
           />
         </div>
+
         {stoppedHint ? (
-          <p className="dialog-hint is-warn">{stoppedHint}</p>
+          <p className="panel-hint is-warn">{stoppedHint}</p>
         ) : (
-          <p className="dialog-hint">{t("storage.backup.replaceHint")}</p>
+          <p className="panel-hint">{t("storage.backup.replaceHint")}</p>
         )}
 
         {pendingImport ? (
@@ -510,7 +488,7 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
             <div className="button-row">
               <button
                 type="button"
-                className="btn btn-danger"
+                className="btn btn-sm btn-danger"
                 disabled={transferBusy}
                 onClick={() => void confirmImport()}
               >
@@ -520,7 +498,7 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
               </button>
               <button
                 type="button"
-                className="btn"
+                className="btn btn-sm"
                 disabled={transferBusy}
                 onClick={() => setPendingImport(null)}
               >
@@ -543,7 +521,7 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
             <div className="button-row">
               <button
                 type="button"
-                className="btn btn-danger"
+                className="btn btn-sm btn-danger"
                 disabled={transferBusy}
                 onClick={() => void confirmReset()}
               >
@@ -553,7 +531,7 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
               </button>
               <button
                 type="button"
-                className="btn"
+                className="btn btn-sm"
                 disabled={transferBusy}
                 onClick={() => setPendingReset(false)}
               >
@@ -563,6 +541,6 @@ export default function StorageDialog({ snapshot, preferences, onClose }: Storag
           </div>
         ) : null}
       </section>
-    </ModalFrame>
+    </div>
   );
 }

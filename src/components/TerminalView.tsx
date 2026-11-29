@@ -20,6 +20,14 @@ import { copyTextToClipboard, createOsc52Parser, readTextFromClipboard } from ".
 import type { KernelController } from "../runtime/kernelController";
 import { uploadFile } from "../runtime/files";
 import type { TerminalRenderer } from "../runtime/preferences";
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  ClipboardIcon,
+  CloseIcon,
+  CopyIcon,
+  SearchIcon,
+} from "./Icons";
 import TerminalTabs, { type TerminalTabInfo, type TerminalTabsProps } from "./TerminalTabs";
 
 export type ToastTone = "info" | "success" | "error";
@@ -408,6 +416,7 @@ export default function TerminalView({
     if (!shortcutsEnabled) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing) return;
+      if (document.querySelector(".modal-backdrop")) return;
       if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey &&
           event.key.toLowerCase() === "f") {
         event.preventDefault();
@@ -555,18 +564,22 @@ export default function TerminalView({
             <button
               type="button"
               className="btn btn-quiet terminal-action"
+              title={t("terminal.copy")}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => handleCopy()}
             >
-              {t("terminal.copy")}
+              <CopyIcon size={14} />
+              <span className="terminal-action-label">{t("terminal.copy")}</span>
             </button>
             <button
               type="button"
               className="btn btn-quiet terminal-action"
+              title={t("terminal.paste")}
               disabled={!activeTerm}
               onClick={() => void handlePaste()}
             >
-              {t("terminal.paste")}
+              <ClipboardIcon size={14} />
+              <span className="terminal-action-label">{t("terminal.paste")}</span>
             </button>
             <button
               type="button"
@@ -576,7 +589,8 @@ export default function TerminalView({
               title={t("terminal.findShortcut")}
               onClick={searchOpen ? closeSearch : openSearch}
             >
-              {t("terminal.find")}
+              <SearchIcon size={14} />
+              <span className="terminal-action-label">{t("terminal.find")}</span>
             </button>
           </div>
         }
@@ -647,7 +661,7 @@ export default function TerminalView({
               disabled={!searchState?.count}
               onClick={() => activeTerm?.findPrevious()}
             >
-              ↑
+              <ArrowUpIcon size={13} />
             </button>
             <button
               type="button"
@@ -657,7 +671,7 @@ export default function TerminalView({
               disabled={!searchState?.count}
               onClick={() => activeTerm?.findNext()}
             >
-              ↓
+              <ArrowDownIcon size={13} />
             </button>
             <button
               type="button"
@@ -666,7 +680,7 @@ export default function TerminalView({
               title={t("common.close")}
               onClick={closeSearch}
             >
-              ×
+              <CloseIcon size={13} />
             </button>
           </div>
         ) : null}
@@ -719,7 +733,8 @@ export default function TerminalView({
                 activeTerm?.focus();
               }}
             >
-              {t("terminal.copy")}
+              <CopyIcon size={13} />
+              <span>{t("terminal.copy")}</span>
             </button>
             <button
               type="button"
@@ -730,10 +745,12 @@ export default function TerminalView({
                 void handlePaste();
               }}
             >
-              {t("terminal.paste")}
+              <ClipboardIcon size={13} />
+              <span>{t("terminal.paste")}</span>
             </button>
             <button type="button" className="btn btn-quiet terminal-action" onClick={openSearch}>
-              {t("terminal.find")}
+              <SearchIcon size={13} />
+              <span>{t("terminal.find")}</span>
             </button>
           </div>
         ) : null}

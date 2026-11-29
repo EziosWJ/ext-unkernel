@@ -1,6 +1,5 @@
-// The workspace before/around a run (spec 3.1): the welcome card for idle and
-// stopped, the JSPI/WebAssembly diagnostics for unsupported browsers, the
-// staged boot progress with the host log, and the error card with Retry.
+// Interactive Launchpad (idle/stopped), staged boot progress (preflight/booting),
+// shutdown state (stopping), and diagnostics/error cards (unsupported/error).
 import { useEffect, useRef } from "react";
 import { distroDescription } from "../i18n/distroText";
 import { useI18n } from "../i18n/I18nContext";
@@ -8,17 +7,35 @@ import type { TFunction } from "../i18n/translate";
 import type { DistroEntry } from "../runtime/distros";
 import type { BootProgressState, KernelSnapshotState } from "../runtime/kernelController";
 import type { Preferences } from "../runtime/preferences";
+import type { PreflightDiagnostics } from "../runtime/preflight";
+import {
+  AlertTriangleIcon,
+  CheckIcon,
+  CloseIcon,
+  GlobeIcon,
+  HardDriveIcon,
+  PlayIcon,
+  PlusIcon,
+  SettingsIcon,
+  SlidersIcon,
+  ZapIcon,
+} from "./Icons";
+import type { SettingsTab } from "./SettingsDialog";
 
 export interface BootSplashProps {
   snapshot: KernelSnapshotState;
   preferences: Preferences;
-  networkLabel: string;
+  distros: readonly DistroEntry[];
   /** The distro resolved for the next boot. */
   distro: DistroEntry;
+  networkLabel: string;
+  mountPreflight: PreflightDiagnostics | null;
+  onSelectDistro(id: string): void;
   onBoot(): void;
   onCancelBoot(): void;
   onForceStop(): void;
-  onOpenSettings(): void;
+  onOpenSettings(tab: SettingsTab): void;
+  onOpenStorage(): void;
 }
 
 const BOOT_STEPS = [
@@ -55,20 +72,10 @@ function formatBytes(bytes: number | null): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
-function imageLabel(distro: DistroEntry, t: TFunction): string {
-  if (distro.url === null) return t("boot.image.initramfsOnly");
-  if (distro.url.startsWith("./")) return t("boot.image.bundled", { url: distro.url });
-  return distro.url;
-}
-
-function memoryLabel(preferences: Preferences, t: TFunction): string {
-  return preferences.memoryMiB === null
-    ? t("boot.memory.auto")
-    : t("boot.memory.mib", { mib: preferences.memoryMiB });
-}
-
-function persistenceLabel(preferences: Preferences, t: TFunction): string {
-  return preferences.persistData ? t("boot.data.persistent") : t("boot.data.temporary");
+function distroCardMeta(entry: DistroEntry, t: TFunction): string {
+  if (entry.id === "alpine") return t("boot.launchpad.alpineMeta");
+  if (entry.id === "none") return t("boot.launchpad.busyboxMeta");
+  return t("boot.launchpad.remoteMeta");
 }
 
 function describeExit(snapshot: KernelSnapshotState, t: TFunction): string | null {
@@ -81,12 +88,16 @@ function describeExit(snapshot: KernelSnapshotState, t: TFunction): string | nul
 export default function BootSplash({
   snapshot,
   preferences,
-  networkLabel,
+  distros,
   distro,
+  networkLabel,
+  mountPreflight,
+  onSelectDistro,
   onBoot,
   onCancelBoot,
   onForceStop,
   onOpenSettings,
+  onOpenStorage,
 }: BootSplashProps) {
   const { t } = useI18n();
   const logRef = useRef<HTMLPreElement | null>(null);
@@ -117,10 +128,15 @@ export default function BootSplash({
     return (
       <div className="boot-splash">
         <section className="boot-card" aria-labelledby="unsupported-title">
-          <div className="boot-eyebrow">{t("boot.unsupported.eyebrow")}</div>
-          <h1 className="boot-title" id="unsupported-title">
-            {t("boot.unsupported.title")}
-          </h1>
+          <div className="boot-card-head">
+            <h1 className="boot-title" id="unsupported-title">
+              {t("boot.unsupported.title")}
+            </h1>
+            <span className="readiness-pill is-fail">
+              <CloseIcon size={13} />
+              <span>{t("boot.launchpad.jspiMissing")}</span>
+            </span>
+          </div>
           <p className="boot-subtitle">{t("boot.unsupported.subtitle")}</p>
 
           {checks.length > 0 ? (
@@ -131,12 +147,11 @@ export default function BootSplash({
                   className={`diagnostic ${check.ok ? "is-pass" : "is-fail"}`}
                 >
                   <span className="diagnostic-mark" aria-hidden="true">
-                    {check.ok ? "✓" : "✕"}
+                    {check.ok ? <CheckIcon size={13} /> : <CloseIcon size={13} />}
                   </span>
                   <span className="diagnostic-body">
                     <span className="diagnostic-title">
-                      {check.label}:{" "}
-                      {check.ok ? t("common.available") : t("common.missing")}
+                      {check.label}: {check.ok ? t("common.available") : t("common.missing")}
                     </span>
                     <span className="diagnostic-detail"> {check.detail}</span>
                   </span>
@@ -153,7 +168,7 @@ export default function BootSplash({
             </ul>
           ) : null}
 
-          <h2 className="boot-log-label">{t("boot.guide.title")}</h2>
+          <h2 className="boot-section-label">{t("boot.guide.title")}</h2>
           <ul className="browser-guide">
             <li>
               <span className="guide-name">Chrome / Edge</span>
@@ -169,11 +184,15 @@ export default function BootSplash({
             </li>
           </ul>
 
-          <div className="boot-actions" style={{ marginTop: 18 }}>
+          <div className="boot-actions">
             <button type="button" className="btn btn-primary" onClick={onBoot}>
               {t("boot.checkAgain")}
             </button>
-            <button type="button" className="btn" onClick={onOpenSettings}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => onOpenSettings("diagnostics")}
+            >
               {t("boot.openSettings")}
             </button>
           </div>
@@ -196,28 +215,25 @@ export default function BootSplash({
         <section className="boot-card" aria-labelledby="boot-progress-title">
           <div className="boot-status-head">
             <span className="spinner" aria-hidden="true" />
-            <div>
-              <div className="boot-eyebrow">
-                {snapshot.status === "preflight"
-                  ? t("boot.progress.eyebrowPreflight")
-                  : t("boot.progress.eyebrowBooting")}
-              </div>
-              <h1 className="boot-title" id="boot-progress-title" style={{ margin: "4px 0 0" }}>
+            <div className="boot-status-copy">
+              <h1 className="boot-title" id="boot-progress-title">
                 {snapshot.status === "preflight"
                   ? t("boot.progress.titlePreflight")
                   : t("boot.progress.titleStarting", { distro: distro.name })}
               </h1>
+              <p className="boot-subtitle">{progress?.message ?? snapshot.detail}</p>
             </div>
           </div>
-          <p className="boot-subtitle" style={{ marginTop: 10 }}>
-            {progress?.message ?? snapshot.detail}
-          </p>
 
           <ul className="stage-track" aria-label={t("boot.progress.stagesAria")}>
             {BOOT_STEPS.map((label, index) => {
               const state = index < current ? "is-done" : index === current ? "is-active" : "";
               return (
-                <li key={label} className={`stage-chip ${state}`.trim()} aria-current={index === current ? "step" : undefined}>
+                <li
+                  key={label}
+                  className={`stage-chip ${state}`.trim()}
+                  aria-current={index === current ? "step" : undefined}
+                >
                   {t(label)}
                 </li>
               );
@@ -250,18 +266,16 @@ export default function BootSplash({
             </span>
           </div>
 
-          <span className="boot-log-label">{t("boot.progress.hostLog")}</span>
+          <span className="boot-section-label">{t("boot.progress.hostLog")}</span>
           <pre className="boot-log" ref={logRef} aria-live="polite">
             {snapshot.log.join("\n")}
           </pre>
 
-          <div className="boot-actions" style={{ marginTop: 16 }}>
+          <div className="boot-actions">
             <button type="button" className="btn btn-danger" onClick={onCancelBoot}>
               {t("boot.progress.cancel")}
             </button>
-            <span className="boot-note" style={{ margin: 0 }}>
-              {t("boot.progress.cancelNote")}
-            </span>
+            <span className="boot-note-inline">{t("boot.progress.cancelNote")}</span>
           </div>
         </section>
       </div>
@@ -274,19 +288,19 @@ export default function BootSplash({
         <section className="boot-card" aria-labelledby="stopping-title">
           <div className="boot-status-head">
             <span className="spinner" aria-hidden="true" />
-            <div>
-              <div className="boot-eyebrow">{t("boot.stopping.eyebrow")}</div>
-              <h1 className="boot-title" id="stopping-title" style={{ margin: "4px 0 0" }}>
+            <div className="boot-status-copy">
+              <h1 className="boot-title" id="stopping-title">
                 {t("boot.stopping.title")}
               </h1>
+              <p className="boot-subtitle">
+                {t("boot.stopping.detail", { detail: snapshot.detail })}
+              </p>
             </div>
           </div>
-          <p className="boot-subtitle" style={{ marginTop: 10 }}>
-            {t("boot.stopping.detail", { detail: snapshot.detail })}
-          </p>
           <div className="boot-actions">
             <button type="button" className="btn btn-danger" onClick={onForceStop}>
-              {t("boot.forceStop")}
+              <ZapIcon size={14} />
+              <span>{t("boot.forceStop")}</span>
             </button>
           </div>
           <p className="boot-note">{t("boot.stopping.note")}</p>
@@ -299,15 +313,20 @@ export default function BootSplash({
     return (
       <div className="boot-splash">
         <section className="boot-card" aria-labelledby="boot-error-title">
-          <div className="boot-eyebrow">{t("boot.error.eyebrow")}</div>
-          <h1 className="boot-title" id="boot-error-title">
-            {t("boot.error.title")}
-          </h1>
+          <div className="boot-card-head">
+            <h1 className="boot-title" id="boot-error-title">
+              {t("boot.error.title")}
+            </h1>
+            <span className="readiness-pill is-fail">
+              <AlertTriangleIcon size={13} />
+              <span>{t("status.error")}</span>
+            </span>
+          </div>
           <p className="error-detail">{snapshot.detail}</p>
 
           {snapshot.problems.length > 0 ? (
             <>
-              <h2 className="boot-log-label">{t("boot.error.problems")}</h2>
+              <h2 className="boot-section-label">{t("boot.error.problems")}</h2>
               <ul className="problems">
                 {snapshot.problems.map((problem) => (
                   <li key={problem}>{problem}</li>
@@ -316,11 +335,15 @@ export default function BootSplash({
             </>
           ) : null}
 
-          <div className="boot-actions" style={{ marginTop: 18 }}>
+          <div className="boot-actions">
             <button type="button" className="btn btn-primary" onClick={onBoot}>
               {t("boot.error.retry")}
             </button>
-            <button type="button" className="btn" onClick={onOpenSettings}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => onOpenSettings("diagnostics")}
+            >
               {t("boot.openSettings")}
             </button>
           </div>
@@ -343,67 +366,157 @@ export default function BootSplash({
     );
   }
 
-  // idle / stopped / anything else reached before a run: the welcome card.
+  // idle / stopped Launchpad
   const exitLine = describeExit(snapshot, t);
+  const jspiState =
+    mountPreflight === null
+      ? "checking"
+      : mountPreflight.support.ok
+        ? "ready"
+        : "missing";
+  const memoryValue =
+    preferences.memoryMiB === null
+      ? t("common.auto")
+      : t("boot.memory.mib", { mib: preferences.memoryMiB });
+  const diskValue = preferences.persistData
+    ? t("boot.launchpad.persistent")
+    : t("boot.launchpad.temporary");
 
   return (
     <div className="boot-splash">
-      <section className="boot-card" aria-labelledby="welcome-title">
-        <div className="boot-eyebrow">{t("boot.welcome.eyebrow")}</div>
-        <h1 className="boot-title" id="welcome-title">
-          {t("boot.welcome.title")}
-        </h1>
-        <p className="boot-subtitle">{t("boot.welcome.subtitle")}</p>
+      <section className="launchpad" aria-labelledby="launchpad-title">
+        <header className="launchpad-head">
+          <div className="launchpad-title-group">
+            <h1 className="launchpad-title" id="launchpad-title">
+              {t("boot.launchpad.title")}
+            </h1>
+            <p className="launchpad-subtitle">{t("boot.launchpad.subtitle")}</p>
+          </div>
+
+          <button
+            type="button"
+            className={`readiness-pill is-${jspiState}`}
+            onClick={() => onOpenSettings("diagnostics")}
+            title={t("boot.launchpad.openDiagnostics")}
+          >
+            {jspiState === "ready" ? (
+              <CheckIcon size={13} />
+            ) : jspiState === "missing" ? (
+              <CloseIcon size={13} />
+            ) : (
+              <span className="spinner spinner-sm" aria-hidden="true" />
+            )}
+            <span>
+              {jspiState === "ready"
+                ? t("boot.launchpad.jspiReady")
+                : jspiState === "missing"
+                  ? t("boot.launchpad.jspiMissing")
+                  : t("boot.launchpad.jspiChecking")}
+            </span>
+          </button>
+        </header>
+
+        {jspiState === "missing" ? (
+          <div className="launchpad-alert" role="alert">
+            <AlertTriangleIcon size={15} />
+            <span>{t("boot.launchpad.jspiWarning")}</span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => onOpenSettings("diagnostics")}
+            >
+              {t("boot.launchpad.openDiagnostics")}
+            </button>
+          </div>
+        ) : null}
 
         {exitLine ? <p className="boot-exit">{exitLine}</p> : null}
         {snapshot.status === "stopped" && !exitLine ? (
           <p className="boot-exit">{snapshot.detail}</p>
         ) : null}
 
-        <div className="boot-distro">
-          <span className="boot-distro-name">{distro.name}</span>
-          <span className={`tag ${distro.builtin ? "tag-accent" : ""}`.trim()}>
-            {distro.builtin ? t("boot.tag.builtin") : t("boot.tag.remote")}
-          </span>
-          {distro.url ? (
-            <span className="tag" title={t("boot.tag.rangeTitle")}>
-              {t("boot.tag.range")}
-            </span>
-          ) : (
-            <span className="tag">{t("boot.tag.noExtra")}</span>
-          )}
-          <span className="boot-distro-desc">
-            {distroDescription(distro, t) ?? imageLabel(distro, t)}
-          </span>
-        </div>
+        <div className="distro-grid" role="group" aria-label={t("topbar.distroAria")}>
+          {distros.map((entry) => {
+            const selected = entry.id === distro.id;
+            const desc = distroDescription(entry, t);
+            return (
+              <button
+                key={entry.id}
+                type="button"
+                className={`distro-card${selected ? " is-selected" : ""}`}
+                aria-pressed={selected}
+                onClick={() => onSelectDistro(entry.id)}
+              >
+                <div className="distro-card-top">
+                  <span className="distro-card-name">{entry.name}</span>
+                  <span className="distro-card-check" aria-hidden="true">
+                    {selected ? <CheckIcon size={13} /> : null}
+                  </span>
+                </div>
+                <span className="distro-card-meta">{distroCardMeta(entry, t)}</span>
+                {desc ? <span className="distro-card-desc">{desc}</span> : null}
+              </button>
+            );
+          })}
 
-        <div className="boot-meta">
-          <div className="boot-meta-item">
-            <span className="boot-meta-label">{t("boot.meta.image")}</span>
-            <span className="boot-meta-value is-mono">{imageLabel(distro, t)}</span>
-          </div>
-          <div className="boot-meta-item">
-            <span className="boot-meta-label">{t("boot.meta.memory")}</span>
-            <span className="boot-meta-value">{memoryLabel(preferences, t)}</span>
-          </div>
-          <div className="boot-meta-item">
-            <span className="boot-meta-label">{t("boot.meta.dataDisk")}</span>
-            <span className="boot-meta-value">{persistenceLabel(preferences, t)}</span>
-          </div>
-          <div className="boot-meta-item">
-            <span className="boot-meta-label">{t("boot.meta.network")}</span>
-            <span className="boot-meta-value">{networkLabel}</span>
-          </div>
-        </div>
-
-        <div className="boot-actions">
-          <button type="button" className="btn btn-primary" onClick={onBoot}>
-            {t("boot.welcome.boot")}
-          </button>
-          <button type="button" className="btn" onClick={onOpenSettings}>
-            {t("boot.welcome.settings")}
+          <button
+            type="button"
+            className="distro-card distro-card-add"
+            onClick={() => onOpenSettings("distros")}
+          >
+            <div className="distro-card-top">
+              <span className="distro-card-name">
+                <PlusIcon size={14} />
+                <span>{t("boot.launchpad.addRemote")}</span>
+              </span>
+            </div>
+            <span className="distro-card-meta">{t("boot.launchpad.addRemoteDesc")}</span>
           </button>
         </div>
+
+        <div className="config-pills">
+          <button
+            type="button"
+            className="config-pill"
+            onClick={() => onOpenSettings("general")}
+          >
+            <SlidersIcon size={13} />
+            <span className="config-pill-key">{t("boot.launchpad.configMemory")}:</span>
+            <span className="config-pill-val">{memoryValue}</span>
+          </button>
+
+          <button type="button" className="config-pill" onClick={onOpenStorage}>
+            <HardDriveIcon size={13} />
+            <span className="config-pill-key">{t("boot.launchpad.configDisk")}:</span>
+            <span className="config-pill-val">{diskValue}</span>
+          </button>
+
+          <button
+            type="button"
+            className="config-pill"
+            onClick={() => onOpenSettings("network")}
+          >
+            <GlobeIcon size={13} />
+            <span className="config-pill-key">{t("boot.launchpad.configNetwork")}:</span>
+            <span className="config-pill-val">{networkLabel}</span>
+          </button>
+        </div>
+
+        <div className="launchpad-actions">
+          <button type="button" className="btn btn-primary btn-cta" onClick={onBoot}>
+            <PlayIcon size={14} />
+            <span>{t("boot.launchpad.bootDistro", { distro: distro.name })}</span>
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => onOpenSettings("general")}
+          >
+            <SettingsIcon size={14} />
+            <span>{t("boot.launchpad.allSettings")}</span>
+          </button>
+        </div>
+
         <p className="boot-note">{t("boot.welcome.note")}</p>
       </section>
     </div>

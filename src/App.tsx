@@ -1,7 +1,6 @@
-// App owns the shell layout and every user action. The kernel controller is a
-// useSyncExternalStore source; preferences live in localStorage. Nothing here
-// boots on mount: opening the page stays in "idle" with zero kernel/distro
-// requests until the user presses Boot.
+// App owns the workbench layout and user actions. The kernel controller is a
+// useSyncExternalStore source; preferences live in localStorage. On mount only
+// local feature preflight runs (zero kernel/distro network requests until Boot).
 import {
   useCallback,
   useEffect,
@@ -12,15 +11,19 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import ActivityBar, { type SidePanelKind } from "./components/ActivityBar";
 import BootSplash from "./components/BootSplash";
 import DisplaySlot from "./components/DisplaySlot";
-import FileBrowserDialog from "./components/FileBrowserDialog";
-import PortPreviewDialog from "./components/PortPreviewDialog";
-import SettingsDialog from "./components/SettingsDialog";
-import StorageDialog from "./components/StorageDialog";
+import FileBrowserPanel from "./components/FileBrowserPanel";
+import { AlertTriangleIcon, CloseIcon, InfoIcon } from "./components/Icons";
+import PortPreviewPanel from "./components/PortPreviewPanel";
+import SettingsDialog, { type SettingsTab } from "./components/SettingsDialog";
+import SidePanel from "./components/SidePanel";
+import StatusBar from "./components/StatusBar";
+import StoragePanel from "./components/StoragePanel";
 import type { TerminalTabInfo } from "./components/TerminalTabs";
 import TerminalView, { type ToastTone } from "./components/TerminalView";
-import TopBar, { type DialogKind } from "./components/TopBar";
+import TopBar from "./components/TopBar";
 import { I18nProvider, createI18nValue, useI18n } from "./i18n/I18nContext";
 import { resolveCurrentLanguage } from "./i18n/language";
 import { applyDocumentLanguage, setActiveLanguage, type TFunction } from "./i18n/translate";
@@ -29,6 +32,12 @@ import { listDistros, resolveDistro } from "./runtime/distros";
 import { kernelController, MAX_SHELLS, type KernelSnapshotState } from "./runtime/kernelController";
 import { validateWispUrl } from "./runtime/network";
 import { loadPreferences, savePreferences, type Preferences } from "./runtime/preferences";
+import { runPreflight, type PreflightDiagnostics } from "./runtime/preflight";
+
+const SIDE_PANEL_WIDTH_KEY = "ext-unkernel:v1:sidePanelWidth";
+const DEFAULT_SIDE_PANEL_WIDTH = 340;
+const MIN_SIDE_PANEL_WIDTH = 260;
+const MAX_SIDE_PANEL_WIDTH = 560;
 
 interface ToastState {
   id: number;
@@ -38,17 +47,16 @@ interface ToastState {
 
 interface BannerProps {
   tone: "info" | "warn" | "error";
-  icon: string;
   children: ReactNode;
   onDismiss?: () => void;
 }
 
-function NoticeBanner({ tone, icon, children, onDismiss }: BannerProps) {
+function NoticeBanner({ tone, children, onDismiss }: BannerProps) {
   const { t } = useI18n();
   return (
     <div className={`banner banner-${tone}`} role={tone === "error" ? "alert" : "status"}>
       <span className="banner-icon" aria-hidden="true">
-        {icon}
+        {tone === "info" ? <InfoIcon size={14} /> : <AlertTriangleIcon size={14} />}
       </span>
       <span className="banner-text">{children}</span>
       {onDismiss ? (
@@ -58,11 +66,31 @@ function NoticeBanner({ tone, icon, children, onDismiss }: BannerProps) {
           aria-label={t("common.dismissNotice")}
           onClick={onDismiss}
         >
-          ×
+          <CloseIcon size={12} />
         </button>
       ) : null}
     </div>
   );
+}
+
+function loadSidePanelWidth(): number {
+  try {
+    const raw = localStorage.getItem(SIDE_PANEL_WIDTH_KEY);
+    if (!raw) return DEFAULT_SIDE_PANEL_WIDTH;
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isFinite(parsed)) return DEFAULT_SIDE_PANEL_WIDTH;
+    return Math.max(MIN_SIDE_PANEL_WIDTH, Math.min(MAX_SIDE_PANEL_WIDTH, parsed));
+  } catch {
+    return DEFAULT_SIDE_PANEL_WIDTH;
+  }
+}
+
+function saveSidePanelWidth(width: number): void {
+  try {
+    localStorage.setItem(SIDE_PANEL_WIDTH_KEY, String(width));
+  } catch {
+    // Ignore storage errors in restricted contexts.
+  }
 }
 
 function errorMessage(error: unknown): string {
@@ -103,30 +131,38 @@ function diskStatus(
   snapshot: KernelSnapshotState,
   preferences: Preferences,
   t: TFunction,
-): { label: string; tone: string } {
+): { label: string; tone: "good" | "warn" | "neutral" } {
   const dataDisk = snapshot.disks.find((disk) => disk.kind === "data");
   if (dataDisk) {
     if (dataDisk.mode === "snapshot") {
-      return { label: t("app.diskSnapshot"), tone: "is-warn" };
+      return { label: t("app.diskSnapshot"), tone: "warn" };
     }
     if (dataDisk.mode === "persistent") {
-      return { label: t("app.diskPersistent"), tone: "is-good" };
+      return { label: t("app.diskPersistent"), tone: "good" };
     }
-    return { label: t("app.diskAttached"), tone: "" };
+    return { label: t("app.diskAttached"), tone: "neutral" };
   }
-  if (preferences.persistData) return { label: t("app.diskPersistent"), tone: "is-good" };
-  return { label: t("app.diskDisabled"), tone: "" };
+  if (preferences.persistData) return { label: t("app.diskPersistent"), tone: "good" };
+  return { label: t("app.diskDisabled"), tone: "neutral" };
 }
 
 export default function App() {
   const [preferences, setPreferences] = useState<Preferences>(() => loadPreferences());
-  const [openDialog, setOpenDialog] = useState<DialogKind | null>(null);
+  const [activePanel, setActivePanel] = useState<SidePanelKind | null>(null);
+  const [sidePanelWidth, setSidePanelWidth] = useState<number>(() => loadSidePanelWidth());
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
+  const [mountPreflight, setMountPreflight] = useState<PreflightDiagnostics | null>(null);
+  const [appWidth, setAppWidth] = useState<number>(() =>
+    typeof window !== "undefined" ? window.innerWidth : 1024,
+  );
   const [toast, setToast] = useState<ToastState | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [dismissedNotice, setDismissedNotice] = useState<string | null>(null);
 
-  // App owns the language preference. "auto" is resolved against the current
-  // navigator on every render, so switching back to auto re-detects at once.
+  const appRef = useRef<HTMLDivElement | null>(null);
+
+  // App owns the language preference. "auto" resolves against navigator on
+  // every render, so switching back to auto re-detects at once.
   const language = resolveCurrentLanguage(preferences.language);
   const i18n = useMemo(() => createI18nValue(language), [language]);
   const { t } = i18n;
@@ -134,6 +170,34 @@ export default function App() {
     setActiveLanguage(language);
     applyDocumentLanguage(language);
   }, [language]);
+
+  // Run lightweight local browser feature detection on mount (zero network requests).
+  useEffect(() => {
+    let cancelled = false;
+    void runPreflight()
+      .then((report) => {
+        if (!cancelled) setMountPreflight(report);
+      })
+      .catch(() => {
+        // Boot or Settings Diagnostics will surface any check failures.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Track container width for responsive topbar (<520px) and drawer (<760px).
+  useEffect(() => {
+    const el = appRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return undefined;
+    setAppWidth(el.clientWidth || window.innerWidth);
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width;
+      if (width && Number.isFinite(width)) setAppWidth(width);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const preferencesRef = useRef(preferences);
   preferencesRef.current = preferences;
@@ -162,14 +226,26 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [toast]);
 
+  const isNarrowOverlay = appWidth < 760;
+  const isCompactTopbar = appWidth < 520;
+  const maxSidePanelWidth = Math.min(
+    MAX_SIDE_PANEL_WIDTH,
+    Math.max(MIN_SIDE_PANEL_WIDTH, Math.floor(appWidth - 48 - 320)),
+  );
+
   useEffect(() => {
-    if (!openDialog) return undefined;
+    if (settingsTab === null && !(isNarrowOverlay && activePanel !== null)) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpenDialog(null);
+      if (event.key !== "Escape") return;
+      if (settingsTab !== null) {
+        setSettingsTab(null);
+      } else if (isNarrowOverlay && activePanel !== null && !document.querySelector(".modal-backdrop")) {
+        setActivePanel(null);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [openDialog]);
+  }, [settingsTab, isNarrowOverlay, activePanel]);
 
   // Only a standalone tab gets the browser's leave confirmation; inside the
   // GoDesk iframe the host closes the frame without asking (spec 3.3).
@@ -191,7 +267,9 @@ export default function App() {
   }, [status]);
 
   useEffect(() => {
-    setDismissedNotice((current) => (current !== null && current === snapshot.notice ? current : null));
+    setDismissedNotice((current) =>
+      current !== null && current === snapshot.notice ? current : null,
+    );
   }, [snapshot.notice]);
 
   const updatePreferences = useCallback((patch: Partial<Preferences>) => {
@@ -226,8 +304,6 @@ export default function App() {
   }, [showToast, t]);
 
   const handleForceStop = useCallback(() => {
-    // A "poweroff timed out, use Force stop" notice has served its purpose once
-    // the user actually forces the stop.
     const currentNotice = kernelController.getSnapshot().notice;
     if (currentNotice) setDismissedNotice(currentNotice);
     void kernelController.forceStop();
@@ -290,9 +366,23 @@ export default function App() {
     terminalSize.current = { cols, rows };
   }, []);
 
-  const handleOpenDialog = useCallback((kind: DialogKind) => {
-    setOpenDialog(kind);
+  const togglePanel = useCallback((panel: SidePanelKind) => {
+    setActivePanel((current) => (current === panel ? null : panel));
   }, []);
+
+  const handleResizePanel = useCallback((nextWidth: number) => {
+    const clamped = Math.max(MIN_SIDE_PANEL_WIDTH, Math.min(MAX_SIDE_PANEL_WIDTH, nextWidth));
+    setSidePanelWidth(clamped);
+    saveSidePanelWidth(clamped);
+  }, []);
+
+  const openSettings = useCallback((tab: SettingsTab = "general") => {
+    setSettingsTab(tab);
+  }, []);
+
+  const toggleLanguage = useCallback(() => {
+    updatePreferences({ language: language === "zh-CN" ? "en" : "zh-CN" });
+  }, [language, updatePreferences]);
 
   const tabs = useMemo<TerminalTabInfo[]>(() => {
     const list: TerminalTabInfo[] = [
@@ -314,12 +404,17 @@ export default function App() {
     : "console";
 
   useEffect(() => {
-    if (!running || openDialog !== null) return;
+    if (!running || settingsTab !== null) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      if (document.querySelector(".modal-backdrop")) return;
       const key = event.key.toLowerCase();
-      if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey &&
-          (key === "t" || key === "w")) {
-        // The terminal input handler would otherwise consume these browser shortcuts.
+      if (
+        event.ctrlKey &&
+        event.shiftKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        (key === "t" || key === "w")
+      ) {
         event.stopPropagation();
         return;
       }
@@ -340,11 +435,17 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [running, openDialog, tabs, activeTabId, handleNewShell, handleCloseShell, handleSelectTab]);
+  }, [
+    running,
+    settingsTab,
+    tabs,
+    activeTabId,
+    handleNewShell,
+    handleCloseShell,
+    handleSelectTab,
+  ]);
 
   const vm = running ? kernelController.kernel : null;
-  // BusyBox boots to /root; distro images log in as an unprivileged user whose
-  // home is /home/user, so that is where the file browser starts.
   const browseDefaultDir = (snapshot.distro?.id ?? distro.id) === "none" ? "/root" : "/home/user";
 
   const dataDisk = snapshot.disks.find((disk) => disk.kind === "data");
@@ -361,7 +462,7 @@ export default function App() {
   const netStats = running ? snapshot.netStats : null;
   const showCloseWarning =
     status === "running" || status === "booting" || status === "stopping";
-  const statusHint =
+  const statusHintTitle =
     status === "unsupported"
       ? t("app.statusHintUnsupported")
       : status === "error"
@@ -371,154 +472,181 @@ export default function App() {
           : showCloseWarning
             ? t("app.statusHintClosing")
             : t("app.statusHintIdle");
+  const statusHintShort = showCloseWarning
+    ? t("statusbar.closingShort")
+    : status === "unsupported"
+      ? t("status.unsupported")
+      : status === "error"
+        ? t("status.error")
+        : t("statusbar.readyShort");
+
+  const sidePanelTitle =
+    activePanel === "files"
+      ? t("sidepanel.filesTitle")
+      : activePanel === "ports"
+        ? t("sidepanel.portsTitle")
+        : activePanel === "storage"
+          ? t("sidepanel.storageTitle")
+          : "";
+
+  const effectivePanelWidth = Math.max(
+    MIN_SIDE_PANEL_WIDTH,
+    Math.min(maxSidePanelWidth, sidePanelWidth),
+  );
 
   return (
     <I18nProvider value={i18n}>
-      <div className="app" data-status={status}>
-      <TopBar
-        snapshot={snapshot}
-        distros={distros}
-        selectedDistroId={distro.id}
-        syncing={syncing}
-        onSelectDistro={(id) => updatePreferences({ selectedDistroId: id })}
-        onBoot={handleBoot}
-        onCancelBoot={handleCancelBoot}
-        onRestart={() => void handleRestart()}
-        onPoweroff={handlePoweroff}
-        onForceStop={handleForceStop}
-        onSync={() => void handleSync()}
-        onNewShell={handleNewShell}
-        onOpenDialog={handleOpenDialog}
-      />
-
-      {snapshotMode && (running || status === "booting" || status === "stopping") ? (
-        <NoticeBanner tone="warn" icon="!">
-          <strong>{t("app.snapshotModeTitle")}</strong> {t("app.snapshotModeBody")}
-        </NoticeBanner>
-      ) : null}
-
-      {!preferences.persistData && (running || status === "booting") ? (
-        <NoticeBanner tone="info" icon="i">
-          {t("app.temporaryModeBody")}
-        </NoticeBanner>
-      ) : null}
-
-      {notice ? (
-        <NoticeBanner
-          tone={snapshot.noticeTone}
-          icon={snapshot.noticeTone === "error" ? "✕" : "!"}
-          onDismiss={() => setDismissedNotice(notice)}
-        >
-          {notice}
-        </NoticeBanner>
-      ) : null}
-
-      <main className="workspace">
-        {running ? (
-          <>
-            <TerminalView
-              controller={kernelController}
-              tabs={tabs}
-              activeTab={activeTabId}
-              canOpenShell={snapshot.shells.length < MAX_SHELLS}
-              onSelect={handleSelectTab}
-              onClose={handleCloseShell}
-              onNewShell={handleNewShell}
-              fontSize={preferences.terminalFontSize}
-              terminalRenderer={preferences.terminalRenderer}
-              shortcutsEnabled={openDialog === null}
-              vm={vm}
-              onActiveSize={handleActiveSize}
-              onToast={showToast}
-            />
-            <DisplaySlot adapter={NoopDisplayAdapter} vm={vm} />
-          </>
-        ) : (
-          <BootSplash
-            snapshot={snapshot}
-            preferences={preferences}
-            networkLabel={networkStatus}
-            distro={distro}
-            onBoot={handleBoot}
-            onCancelBoot={handleCancelBoot}
-            onForceStop={handleForceStop}
-            onOpenSettings={() => handleOpenDialog("settings")}
-          />
-        )}
-      </main>
-
-      <footer className="statusbar">
-        <span className="statusbar-item" title={t("app.statusbarModeTitle")}>
-          <span className="statusbar-key">{t("app.statusbarMode")}</span>
-          <span className="statusbar-value">{t("app.statusbarModeValue")}</span>
-        </span>
-        <span className="statusbar-item">
-          <span className="statusbar-key">{t("app.statusbarMemory")}</span>
-          <span className="statusbar-value">{memoryStatus(snapshot, preferences, t)}</span>
-        </span>
-        <span className="statusbar-item">
-          <span className="statusbar-key">{t("app.statusbarNetwork")}</span>
-          <span className="statusbar-value">{networkStatus}</span>
-          {netStats ? (
-            <span
-              className="statusbar-net-stats"
-              title={t("app.networkStatsTitle", {
-                tcp: netStats.tcpOpened,
-                udp: netStats.udpOpened,
-                dns: netStats.dns,
-              })}
-            >
-              ↓{netStats.rx} ↑{netStats.tx}
-            </span>
-          ) : null}
-        </span>
-        <span className="statusbar-item">
-          <span className="statusbar-key">{t("app.statusbarDisk")}</span>
-          <span className={`statusbar-value ${disk.tone}`.trim()}>{disk.label}</span>
-        </span>
-        <span className={`statusbar-hint${showCloseWarning ? " is-warn" : ""}`}>{statusHint}</span>
-      </footer>
-
-      {toast ? (
-        <div className={`toast toast-${toast.tone}`} role="status" aria-live="polite">
-          <span className="toast-text">{toast.message}</span>
-          <button
-            type="button"
-            className="toast-close"
-            aria-label={t("common.dismissMessage")}
-            onClick={() => setToast(null)}
-          >
-            ×
-          </button>
-        </div>
-      ) : null}
-
-      {openDialog === "files" ? (
-        <FileBrowserDialog
-          vm={vm}
-          defaultDir={browseDefaultDir}
-          onClose={() => setOpenDialog(null)}
-        />
-      ) : null}
-      {openDialog === "ports" ? (
-        <PortPreviewDialog vm={vm} onClose={() => setOpenDialog(null)} />
-      ) : null}
-      {openDialog === "storage" ? (
-        <StorageDialog
+      <div className="app" ref={appRef} data-status={status}>
+        <TopBar
           snapshot={snapshot}
-          preferences={preferences}
-          onClose={() => setOpenDialog(null)}
+          distro={distro}
+          syncing={syncing}
+          compact={isCompactTopbar}
+          onBoot={handleBoot}
+          onCancelBoot={handleCancelBoot}
+          onRestart={() => void handleRestart()}
+          onPoweroff={handlePoweroff}
+          onForceStop={handleForceStop}
+          onSync={() => void handleSync()}
         />
-      ) : null}
-      {openDialog === "settings" ? (
-        <SettingsDialog
-          preferences={preferences}
-          onChange={updatePreferences}
-          initialPreflight={snapshot.preflight}
-          status={status}
-          onClose={() => setOpenDialog(null)}
+
+        <div className="workbench">
+          <ActivityBar
+            activePanel={activePanel}
+            settingsOpen={settingsTab !== null}
+            onTogglePanel={togglePanel}
+            onOpenSettings={() => openSettings("general")}
+          />
+
+          <div className="workbench-body">
+            {activePanel ? (
+              <SidePanel
+                title={sidePanelTitle}
+                width={effectivePanelWidth}
+                overlay={isNarrowOverlay}
+                minWidth={MIN_SIDE_PANEL_WIDTH}
+                maxWidth={maxSidePanelWidth}
+                onResize={handleResizePanel}
+                onClose={() => setActivePanel(null)}
+              >
+                {activePanel === "files" ? (
+                  <FileBrowserPanel
+                    vm={vm}
+                    defaultDir={browseDefaultDir}
+                    panelWidth={effectivePanelWidth}
+                    onBoot={handleBoot}
+                  />
+                ) : null}
+                {activePanel === "ports" ? (
+                  <PortPreviewPanel vm={vm} onBoot={handleBoot} />
+                ) : null}
+                {activePanel === "storage" ? (
+                  <StoragePanel snapshot={snapshot} preferences={preferences} />
+                ) : null}
+              </SidePanel>
+            ) : null}
+
+            <div className="workspace-column">
+              {snapshotMode && (running || status === "booting" || status === "stopping") ? (
+                <NoticeBanner tone="warn">
+                  <strong>{t("app.snapshotModeTitle")}</strong> {t("app.snapshotModeBody")}
+                </NoticeBanner>
+              ) : null}
+
+              {!preferences.persistData && (running || status === "booting") ? (
+                <NoticeBanner tone="info">{t("app.temporaryModeBody")}</NoticeBanner>
+              ) : null}
+
+              {notice ? (
+                <NoticeBanner
+                  tone={snapshot.noticeTone}
+                  onDismiss={() => setDismissedNotice(notice)}
+                >
+                  {notice}
+                </NoticeBanner>
+              ) : null}
+
+              <main className="workspace">
+                {running ? (
+                  <>
+                    <TerminalView
+                      controller={kernelController}
+                      tabs={tabs}
+                      activeTab={activeTabId}
+                      canOpenShell={snapshot.shells.length < MAX_SHELLS}
+                      onSelect={handleSelectTab}
+                      onClose={handleCloseShell}
+                      onNewShell={handleNewShell}
+                      fontSize={preferences.terminalFontSize}
+                      terminalRenderer={preferences.terminalRenderer}
+                      shortcutsEnabled={settingsTab === null}
+                      vm={vm}
+                      onActiveSize={handleActiveSize}
+                      onToast={showToast}
+                    />
+                    <DisplaySlot adapter={NoopDisplayAdapter} vm={vm} />
+                  </>
+                ) : (
+                  <BootSplash
+                    snapshot={snapshot}
+                    preferences={preferences}
+                    distros={distros}
+                    distro={distro}
+                    networkLabel={networkStatus}
+                    mountPreflight={snapshot.preflight ?? mountPreflight}
+                    onSelectDistro={(id) => updatePreferences({ selectedDistroId: id })}
+                    onBoot={handleBoot}
+                    onCancelBoot={handleCancelBoot}
+                    onForceStop={handleForceStop}
+                    onOpenSettings={openSettings}
+                    onOpenStorage={() => setActivePanel("storage")}
+                  />
+                )}
+              </main>
+            </div>
+          </div>
+        </div>
+
+        <StatusBar
+          memoryText={memoryStatus(snapshot, preferences, t)}
+          networkText={networkStatus}
+          netStats={netStats}
+          diskText={disk.label}
+          diskTone={disk.tone}
+          statusHint={statusHintShort}
+          statusHintTitle={statusHintTitle}
+          showCloseWarning={showCloseWarning}
+          language={language}
+          onOpenSettings={openSettings}
+          onToggleStorage={() => togglePanel("storage")}
+          onToggleLanguage={toggleLanguage}
         />
-      ) : null}
+
+        {toast ? (
+          <div className={`toast toast-${toast.tone}`} role="status" aria-live="polite">
+            <span className="toast-text">{toast.message}</span>
+            <button
+              type="button"
+              className="toast-close"
+              aria-label={t("common.dismissMessage")}
+              onClick={() => setToast(null)}
+            >
+              <CloseIcon size={12} />
+            </button>
+          </div>
+        ) : null}
+
+        {settingsTab !== null ? (
+          <SettingsDialog
+            preferences={preferences}
+            onChange={updatePreferences}
+            initialPreflight={snapshot.preflight ?? mountPreflight}
+            status={status}
+            activeTab={settingsTab}
+            onSelectTab={setSettingsTab}
+            onClose={() => setSettingsTab(null)}
+          />
+        ) : null}
       </div>
     </I18nProvider>
   );
