@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "de.jianwang.unkernel",
+  "name": "Unkernel Linux",
+  "version": "0.1.0",
+  "minHostVersion": "0.1.0",
+  "hostApi": {
+    "min": 1,
+    "max": 1
+  },
+  "description": "Run a real Linux kernel in WebAssembly directly inside your browser with no host backend.",
+  "author": {
+    "name": "Jian Wang",
+    "url": "https://jianwang.de"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/EziosWJ/ext-unkernel",
+  "repository": "https://github.com/EziosWJ/ext-unkernel",
+  "categories": [
+    "utility"
+  ],
+  "keywords": [
+    "linux",
+    "wasm",
+    "unkernel",
+    "terminal",
+    "sandbox"
+  ],
+  "entry": {
+    "web": "web/index.html"
+  },
+  "locales": {
+    "zh-CN": {
+      "name": "Unkernel Linux",
+      "description": "在浏览器中直接运行 WebAssembly Linux 内核，零宿主机后端依赖。"
+    }
+  }
+}

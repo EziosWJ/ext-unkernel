@@ -1,0 +1,8 @@
+node_modules/
+dist/
+web/
+.ext/
+.scratch/
+*.zip
+*.log
+.DS_Store
