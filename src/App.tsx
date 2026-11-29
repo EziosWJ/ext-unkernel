@@ -15,6 +15,7 @@ import {
 import BootSplash from "./components/BootSplash";
 import DisplaySlot from "./components/DisplaySlot";
 import FileBrowserDialog from "./components/FileBrowserDialog";
+import PortPreviewDialog from "./components/PortPreviewDialog";
 import SettingsDialog from "./components/SettingsDialog";
 import StorageDialog from "./components/StorageDialog";
 import type { TerminalTabInfo } from "./components/TerminalTabs";
@@ -498,6 +499,9 @@ export default function App() {
           defaultDir={browseDefaultDir}
           onClose={() => setOpenDialog(null)}
         />
+      ) : null}
+      {openDialog === "ports" ? (
+        <PortPreviewDialog vm={vm} onClose={() => setOpenDialog(null)} />
       ) : null}
       {openDialog === "storage" ? (
         <StorageDialog

@@ -1,5 +1,5 @@
 // The app's single command surface (spec 3.1): distro selection, the kernel
-// lifecycle, shell/file/storage/settings actions and the status badge.
+// lifecycle, workspace actions and the status badge.
 // Every handler is owned by App; this component only derives enabled states.
 import { distroDescription } from "../i18n/distroText";
 import { useI18n } from "../i18n/I18nContext";
@@ -7,8 +7,7 @@ import type { MessageKey } from "../i18n/translate";
 import type { DistroEntry } from "../runtime/distros";
 import { MAX_SHELLS, type KernelSnapshotState } from "../runtime/kernelController";
 
-/** The three dialogs wired here and built in Task 5. */
-export type DialogKind = "files" | "storage" | "settings";
+export type DialogKind = "files" | "storage" | "settings" | "ports";
 
 export interface TopBarProps {
   snapshot: KernelSnapshotState;
@@ -217,6 +216,17 @@ export default function TopBar({
           }
         >
           {t("topbar.files")}
+        </button>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => onOpenDialog("ports")}
+          disabled={status !== "running"}
+          title={
+            status === "running" ? t("topbar.portsTitleRunning") : t("topbar.portsTitleIdle")
+          }
+        >
+          {t("topbar.ports")}
         </button>
         <button
           type="button"
