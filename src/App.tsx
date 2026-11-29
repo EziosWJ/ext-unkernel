@@ -13,6 +13,9 @@ import {
 } from "react";
 import BootSplash from "./components/BootSplash";
 import DisplaySlot from "./components/DisplaySlot";
+import FileBrowserDialog from "./components/FileBrowserDialog";
+import SettingsDialog from "./components/SettingsDialog";
+import StorageDialog from "./components/StorageDialog";
 import TerminalTabs, { type TerminalTabInfo } from "./components/TerminalTabs";
 import TerminalView, { type ToastTone } from "./components/TerminalView";
 import TopBar, { type DialogKind } from "./components/TopBar";
@@ -46,80 +49,6 @@ function NoticeBanner({ tone, icon, children, onDismiss }: BannerProps) {
           ×
         </button>
       ) : null}
-    </div>
-  );
-}
-
-type DialogCopy = Record<DialogKind, { title: string; intro: string; bullets: string[]; hint: string }>;
-
-const DIALOG_COPY: DialogCopy = {
-  files: {
-    title: "Guest file browser",
-    intro: "This dialog will browse the guest's directories, stream downloads and upload into the current path.",
-    bullets: [
-      "List a directory through vm.exec with a POSIX/BusyBox-safe script.",
-      "Download a file as-is, or pack a folder as <name>.tar.gz.",
-      "Upload into the current directory (also available by dropping files on the terminal).",
-    ],
-    hint: "The button, enabled state and open/close routing are wired; the dialog itself arrives with the next task.",
-  },
-  storage: {
-    title: "Data disk & storage",
-    intro: "This dialog will manage the browser-local /data disk and show quota and persistence.",
-    bullets: [
-      "Show navigator.storage.estimate() usage and the persisted() state.",
-      "Sync the guest, export a .kwsparse.gz backup, import or reset the disk (stopped only).",
-      "Explain snapshot mode when another tab holds the one-tab disk lock.",
-    ],
-    hint: "For now, Sync in the top bar flushes the disk and the status bar shows Persistent / Snapshot / Disabled.",
-  },
-  settings: {
-    title: "Settings & diagnostics",
-    intro: "This dialog will edit image URLs, memory, Wisp networking, the terminal font and show support diagnostics.",
-    bullets: [
-      "Add and Range/CORS-test remote .erofs or .ext4 image URLs.",
-      "Set kernel memory, temporary mode and the Wisp proxy URL.",
-      "Adjust terminal font size and review WebAssembly/JSPI/storage diagnostics.",
-    ],
-    hint: "The distro list is already selectable in the top bar; other preferences keep their defaults until this dialog exists.",
-  },
-};
-
-function DialogPlaceholder({ kind, onClose }: { kind: DialogKind; onClose: () => void }) {
-  const copy = DIALOG_COPY[kind];
-  const titleId = `dialog-stub-${kind}`;
-  return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="modal-head">
-          <h2 className="modal-title" id={titleId}>
-            {copy.title}
-          </h2>
-          <button type="button" className="modal-close" aria-label="Close dialog" onClick={onClose}>
-            ×
-          </button>
-        </div>
-        <div className="modal-body">
-          <p>{copy.intro}</p>
-          <ul>
-            {copy.bullets.map((line) => (
-              <li key={line}>{line}</li>
-            ))}
-          </ul>
-          <p className="modal-stub-note">{copy.hint}</p>
-        </div>
-        <div className="modal-foot">
-          <button type="button" className="btn" onClick={onClose}>
-            Close
-          </button>
-        </div>
-      </div>
     </div>
   );
 }
@@ -341,6 +270,9 @@ export default function App() {
     ? snapshot.activeTab
     : "console";
   const vm = running ? kernelController.kernel : null;
+  // BusyBox boots to /root; distro images log in as an unprivileged user whose
+  // home is /home/user, so that is where the file browser starts.
+  const browseDefaultDir = (snapshot.distro?.id ?? distro.id) === "none" ? "/root" : "/home/user";
 
   const dataDisk = snapshot.disks.find((disk) => disk.kind === "data");
   const snapshotMode = dataDisk?.mode === "snapshot";
@@ -476,8 +408,28 @@ export default function App() {
         </div>
       ) : null}
 
-      {openDialog ? (
-        <DialogPlaceholder kind={openDialog} onClose={() => setOpenDialog(null)} />
+      {openDialog === "files" ? (
+        <FileBrowserDialog
+          vm={vm}
+          defaultDir={browseDefaultDir}
+          onClose={() => setOpenDialog(null)}
+        />
+      ) : null}
+      {openDialog === "storage" ? (
+        <StorageDialog
+          snapshot={snapshot}
+          preferences={preferences}
+          onClose={() => setOpenDialog(null)}
+        />
+      ) : null}
+      {openDialog === "settings" ? (
+        <SettingsDialog
+          preferences={preferences}
+          onChange={updatePreferences}
+          initialPreflight={snapshot.preflight}
+          status={status}
+          onClose={() => setOpenDialog(null)}
+        />
       ) : null}
     </div>
   );
