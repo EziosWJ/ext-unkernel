@@ -25,6 +25,8 @@ const NAME_MAX = 200;
 /** Directory listings beyond this are refused instead of blowing up page memory. */
 const MAX_LIST_BYTES = 8 * 1024 * 1024;
 
+export const MAX_TEXT_EDIT_BYTES = 512 * 1024;
+
 // Writes stdin ($2 bytes) as $1 into the directory $3 (default ~/Downloads, made), prints the path it got.
 const UPLOAD_SH = `set -e
 cd ~
@@ -51,6 +53,34 @@ done
 pwd=$(pwd)
 printf '%s' "\${pwd%/}/$f"`;
 
+const MKDIR_SH = 'mkdir -- "$1"';
+const RENAME_SH = `src=$1 dst=$2
+[ ! -e "$dst" ] && [ ! -L "$dst" ] || exit 2
+mv -nT -- "$src" "$dst" || exit 1
+[ ! -e "$src" ] && [ ! -L "$src" ] || exit 2`;
+const REMOVE_SH = 'rm -rf -- "$@"';
+
+const TEXT_SIZE_SH = `[ -f "$1" ] || exit 2
+stat -L -c %s -- "$1" 2>/dev/null || wc -c < "$1"`;
+
+const WRITE_TEXT_SH = `set -e
+case "$1" in
+	*/*) dir=\${1%/*}; dir=\${dir:-/} ;;
+	*) dir=. ;;
+esac
+t=$(mktemp -- "\${dir%/}/.write.XXXXXX")
+trap 'rm -f -- "$t"' EXIT
+trap 'exit 1' HUP INT TERM
+cat > "$t"
+size=$(stat -c %s -- "$t" 2>/dev/null || wc -c < "$t")
+[ "$size" -eq "$2" ]
+if [ -e "$1" ] || [ -L "$1" ]; then
+	[ -f "$1" ]
+	mode=$(stat -L -c %a -- "$1")
+	chmod -- "$mode" "$t"
+fi
+mv -fT -- "$t" "$1"`;
+
 /** A host file's name as one path component of the guest. */
 export function guestName(name: string): string {
 	// No separators or control characters (a newline would split a uri-list or a pasted line).
@@ -66,41 +96,279 @@ export function guestName(name: string): string {
 /** Single-quoted for a shell where it needs to be (a path typed at a prompt). */
 export const shellQuote = (s: string): string => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 
-/** Put one file into `dir` (absolute; default ~/Downloads: see the top); resolves its absolute path. `onBytes`: bytes sent so far. */
-export async function uploadFile(vm: KernelHandle, file: File, opts: { dir?: string; onBytes?: (sent: number) => void } = {}): Promise<string> {
-	const name = guestName(file.name);
-	const p = await vm.spawn("/bin/sh", ["-c", UPLOAD_SH, "sh", name, String(file.size), opts.dir ?? ""], { pty: false });
-	let sent = 0;
-	const count = new TransformStream<Uint8Array, Uint8Array>({
-		transform(chunk, c) { sent += chunk.length; c.enqueue(chunk); opts.onBytes?.(sent); },
+export function createAbortError(message = "Aborted"): Error {
+	const error = new Error(message);
+	error.name = "AbortError";
+	return error;
+}
+
+function checkAborted(signal?: AbortSignal): void {
+	if (signal?.aborted) throw createAbortError();
+}
+
+async function withAbort<T>(signal: AbortSignal | undefined, run: () => Promise<T>, cancel?: () => void): Promise<T> {
+	checkAborted(signal);
+	if (!signal) return run();
+	let onAbort!: () => void;
+	const aborted = new Promise<never>((_, reject) => {
+		onAbort = () => {
+			cancel?.();
+			reject(createAbortError());
+		};
 	});
-	const feeding = file.stream().pipeThrough(count).pipeTo(p.stdin).then(() => null, (e: unknown) => {
-		// A file that cannot be read (a folder): the script would wait for the rest.
-		p.close().catch(() => {});
-		return e as Error;
+	signal.addEventListener("abort", onAbort);
+	try {
+		return await Promise.race([run(), aborted]);
+	} finally {
+		signal.removeEventListener("abort", onAbort);
+	}
+}
+
+function spawnFileProcess(vm: KernelHandle, program: string, args: string[]) {
+	return vm.spawn(program, args, { pty: false });
+}
+
+type FileProcess = Awaited<ReturnType<typeof spawnFileProcess>>;
+
+async function withFileProcess<T>(
+	spawn: () => Promise<FileProcess>,
+	signal: AbortSignal | undefined,
+	run: (p: FileProcess) => Promise<T>,
+): Promise<T> {
+	let p: FileProcess | undefined;
+	const close = () => {
+		p?.close().catch(() => {});
+		p = undefined;
+	};
+	return withAbort(signal, async () => {
+		p = await spawn();
+		try {
+			checkAborted(signal);
+			return await run(p);
+		} catch (error) {
+			close();
+			throw error;
+		}
+	}, close);
+}
+
+async function sendInput(p: FileProcess, input: ReadableStream<Uint8Array>, signal?: AbortSignal) {
+	const feeding = input.pipeTo(p.stdin, { signal }).then(() => null, (error: Error) => {
+		// A browser file that cannot be read (for example a folder) leaves the guest waiting for input.
+		if (!signal?.aborted) p.close().catch(() => {});
+		return error;
 	});
 	const [out, err, fed] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), feeding]);
 	const end = await p.ended.catch(() => null);
-	if (end?.type === "exit" && end.code === 0 && out) return out;
-	const why = err.trim() || (fed?.name === "NotFoundError" || fed?.name === "NotReadableError" ? t("errors.files.uploadCannotRead") : fed?.message) || t("errors.files.uploadEnded");
-	throw new Error(`${file.name}: ${why}`);
+	return { out, err, fed, end };
+}
+
+async function readOutput(
+	p: FileProcess,
+	signal: AbortSignal | undefined,
+	onChunk: (chunk: Uint8Array) => void,
+): Promise<void> {
+	const reader = p.stdout.getReader();
+	const cancel = () => { reader.cancel().catch(() => {}); };
+	signal?.addEventListener("abort", cancel);
+	p.stdin.close().catch(() => {});
+	try {
+		const [err] = await Promise.all([new Response(p.stderr).text(), (async () => {
+			while (true) {
+				const { done, value } = await reader.read();
+				checkAborted(signal);
+				if (done) break;
+				onChunk(value);
+			}
+		})()]);
+		const end = await p.ended;
+		if (end.type !== "exit" || end.code !== 0) {
+			throw new Error(firstLine(err) || t("errors.files.programFailed"));
+		}
+	} finally {
+		signal?.removeEventListener("abort", cancel);
+		cancel();
+		reader.releaseLock();
+	}
+}
+
+function firstLine(text: string): string {
+	return text.trim().split("\n")[0] ?? "";
+}
+
+/** Put one file into `dir` (absolute; default ~/Downloads: see the top); resolves its absolute path. `onBytes`: bytes sent so far. */
+export async function uploadFile(vm: KernelHandle, file: File, opts: { dir?: string; onBytes?: (sent: number) => void; signal?: AbortSignal } = {}): Promise<string> {
+	checkAborted(opts.signal);
+	const name = guestName(file.name);
+	return withFileProcess(
+		() => spawnFileProcess(vm, "/bin/sh", ["-c", UPLOAD_SH, "sh", name, String(file.size), opts.dir ?? ""]),
+		opts.signal,
+		async (p) => {
+			let sent = 0;
+			const count = new TransformStream<Uint8Array, Uint8Array>({
+				transform(chunk, controller) {
+					sent += chunk.byteLength;
+					controller.enqueue(chunk);
+					opts.onBytes?.(sent);
+				},
+			});
+			const { out, err, fed, end } = await sendInput(p, file.stream().pipeThrough(count), opts.signal);
+			if (end?.type === "exit" && end.code === 0 && out) return out;
+			const why = err.trim() || (fed?.name === "NotFoundError" || fed?.name === "NotReadableError" ? t("errors.files.uploadCannotRead") : fed?.message) || t("errors.files.uploadEnded");
+			throw new Error(`${file.name}: ${why}`);
+		},
+	);
 }
 
 /** The guest's `paths` as one file for the host: a single file as it is, under its name; a folder or several as a .tar.gz. */
-export async function readPaths(vm: KernelHandle, paths: readonly string[]): Promise<{ name: string; blob: Blob }> {
-	const base = (p: string) => p.slice(p.lastIndexOf("/") + 1) || "root";
-	const dir = (p: string) => p.slice(0, p.lastIndexOf("/")) || "/";
+export async function readPaths(
+	vm: KernelHandle,
+	paths: readonly string[],
+	opts: { onBytes?: (received: number) => void; signal?: AbortSignal } = {},
+): Promise<{ name: string; blob: Blob }> {
+	checkAborted(opts.signal);
+	if (paths.length === 0) throw new Error(t("errors.files.noPaths"));
 	const first = paths[0]!;
-	const single = paths.length === 1 && (await vm.exec("test", ["-f", first])).exitCode === 0;
-	const same = paths.every((p) => dir(p) === dir(first));
-	const p = single
-		? await vm.spawn("cat", ["--", first], { pty: false })
-		: await vm.spawn("tar", ["-czf", "-", "-C", same ? dir(first) : "/", ...paths.map((f) => `./${same ? f.slice(f.lastIndexOf("/") + 1) : f.slice(1)}`)], { pty: false });
-	p.stdin.close().catch(() => {});
-	const [blob, err] = await Promise.all([new Response(p.stdout).blob(), new Response(p.stderr).text()]);
-	const end = await p.ended;
-	if (end.type !== "exit" || end.code !== 0) throw new Error(err.trim().split("\n")[0] || t("errors.files.programFailed"));
-	return { name: single ? base(first) : paths.length === 1 ? `${base(first)}.tar.gz` : "files.tar.gz", blob };
+	const testArgs = ["-f", first];
+	const single = paths.length === 1 && (await withAbort(opts.signal,
+		() => opts.signal ? vm.exec("test", testArgs, { signal: opts.signal }) : vm.exec("test", testArgs),
+	)).exitCode === 0;
+	const same = paths.every((path) => parentPath(path) === parentPath(first));
+	const chunks: Uint8Array<ArrayBuffer>[] = [];
+	let received = 0;
+	await withFileProcess(
+		() => single
+			? spawnFileProcess(vm, "cat", ["--", first])
+			: spawnFileProcess(vm, "tar", ["-czf", "-", "-C", same ? parentPath(first) : "/", ...paths.map((path) => `./${same ? entryBase(path) : path.slice(1)}`)]),
+		opts.signal,
+		(p) => readOutput(p, opts.signal, (chunk) => {
+			chunks.push(new Uint8Array(chunk));
+			received += chunk.byteLength;
+			opts.onBytes?.(received);
+		}),
+	);
+	const base = entryBase(first) || "root";
+	return { name: single ? base : paths.length === 1 ? `${base}.tar.gz` : "files.tar.gz", blob: new Blob(chunks) };
+}
+
+function entryBase(path: string): string {
+	return path.slice(path.lastIndexOf("/") + 1);
+}
+
+function parentPath(path: string): string {
+	return path.slice(0, path.lastIndexOf("/")) || "/";
+}
+
+export function validateEntryName(name: string): string {
+	const trimmed = name.trim();
+	if (!trimmed || trimmed === "." || trimmed === ".." || /[/\u0000-\u001f\u007f]/.test(trimmed)) {
+		throw new Error(t("errors.files.invalidName"));
+	}
+	if (new TextEncoder().encode(trimmed).byteLength > 255) {
+		throw new Error(t("errors.files.nameTooLong"));
+	}
+	return trimmed;
+}
+
+function nonRootPath(path: string): string {
+	const trimmed = path.replace(/\/+$/, "");
+	const name = entryBase(trimmed);
+	if (!trimmed.startsWith("/") || name === "." || name === ".." || trimmed.includes("\0")) {
+		throw new Error(t("errors.files.invalidEntryPath", { path }));
+	}
+	return trimmed;
+}
+
+export async function createDirectory(vm: KernelHandle, parentDir: string, name: string): Promise<string> {
+	const target = joinGuestPath(parentDir, validateEntryName(name));
+	const result = await vm.exec("/bin/sh", ["-c", MKDIR_SH, "sh", target]);
+	if (result.exitCode !== 0) {
+		throw new Error(t("errors.files.mkdirFailed", { path: target, reason: firstLine(result.stderr) || t("errors.files.programFailed") }));
+	}
+	return target;
+}
+
+export async function renameEntry(vm: KernelHandle, oldPath: string, newName: string): Promise<string> {
+	const src = nonRootPath(oldPath);
+	const name = validateEntryName(newName);
+	if (name === entryBase(src)) return oldPath;
+	const dst = joinGuestPath(parentPath(src), name);
+	const result = await vm.exec("/bin/sh", ["-c", RENAME_SH, "sh", src, dst]);
+	if (result.exitCode === 2) throw new Error(t("errors.files.renameExists", { path: dst }));
+	if (result.exitCode !== 0) {
+		throw new Error(t("errors.files.renameFailed", { path: src, reason: firstLine(result.stderr) || t("errors.files.programFailed") }));
+	}
+	return dst;
+}
+
+export async function removeEntries(vm: KernelHandle, paths: readonly string[]): Promise<void> {
+	if (paths.length === 0) throw new Error(t("errors.files.noPaths"));
+	const result = await vm.exec("/bin/sh", ["-c", REMOVE_SH, "sh", ...paths.map(nonRootPath)]);
+	if (result.exitCode !== 0) {
+		throw new Error(t("errors.files.removeFailed", { reason: firstLine(result.stderr) || t("errors.files.programFailed") }));
+	}
+}
+
+function textSizeError(maxBytes: number): Error {
+	return new Error(t("errors.files.textTooLarge", { maxBytes }));
+}
+
+export async function readTextFile(
+	vm: KernelHandle,
+	path: string,
+	{ maxBytes = MAX_TEXT_EDIT_BYTES, signal }: { maxBytes?: number; signal?: AbortSignal } = {},
+): Promise<{ text: string; size: number }> {
+	const result = await withAbort(signal, () => vm.exec("/bin/sh", ["-c", TEXT_SIZE_SH, "sh", path], { maxBuffer: 4096, signal }));
+	if (result.exitCode === 2) throw new Error(t("errors.files.textNotRegular", { path }));
+	const size = Number(result.stdout.trim());
+	if (result.exitCode !== 0 || !/^\d+$/.test(result.stdout.trim())) {
+		throw new Error(t("errors.files.textReadFailed", { path, reason: firstLine(result.stderr) || t("errors.files.programFailed") }));
+	}
+	if (size > maxBytes) throw textSizeError(maxBytes);
+
+	const chunks: Uint8Array[] = [];
+	let received = 0;
+	await withFileProcess(
+		() => spawnFileProcess(vm, "cat", ["--", path]),
+		signal,
+		(p) => readOutput(p, signal, (chunk) => {
+			received += chunk.byteLength;
+			if (received > maxBytes) throw textSizeError(maxBytes);
+			if (chunk.includes(0)) throw new Error(t("errors.files.textBinary", { path }));
+			chunks.push(chunk);
+		}),
+	);
+	const bytes = new Uint8Array(received);
+	let offset = 0;
+	for (const chunk of chunks) {
+		bytes.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return { text: new TextDecoder("utf-8", { ignoreBOM: false }).decode(bytes), size: bytes.byteLength };
+}
+
+export async function writeTextFile(
+	vm: KernelHandle,
+	path: string,
+	text: string,
+	{ maxBytes = MAX_TEXT_EDIT_BYTES, signal }: { maxBytes?: number; signal?: AbortSignal } = {},
+): Promise<{ size: number }> {
+	checkAborted(signal);
+	const bytes = new TextEncoder().encode(text);
+	const size = bytes.byteLength;
+	if (size > maxBytes) throw textSizeError(maxBytes);
+
+	return withFileProcess(
+		() => spawnFileProcess(vm, "/bin/sh", ["-c", WRITE_TEXT_SH, "sh", path, String(size)]),
+		signal,
+		async (p) => {
+			const { err, fed, end } = await sendInput(p, new Blob([bytes]).stream(), signal);
+			if (fed || end?.type !== "exit" || end.code !== 0) {
+				throw new Error(t("errors.files.textWriteFailed", { path, reason: firstLine(err) || fed?.message || t("errors.files.programFailed") }));
+			}
+			return { size };
+		},
+	);
 }
 
 /** One entry of a guest directory, as the file browser shows it. */

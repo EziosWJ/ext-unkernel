@@ -637,7 +637,20 @@ export const en = {
   "errors.files.listStatus": "the listing script exited with status {status}",
   "errors.files.uploadCannotRead": "it cannot be read (folders are not copied)",
   "errors.files.uploadEnded": "the guest's program ended",
-  "errors.files.programFailed": "the guest's program failed"
+  "errors.files.programFailed": "the guest's program failed",
+  "errors.files.noPaths": "Select at least one Guest entry.",
+  "errors.files.invalidName": "Enter a name other than . or .., without slashes or control characters.",
+  "errors.files.nameTooLong": "The name must be at most 255 UTF-8 bytes.",
+  "errors.files.invalidEntryPath": "Expected an absolute path to a Guest entry below /: {path}",
+  "errors.files.mkdirFailed": "Could not create directory {path}: {reason}",
+  "errors.files.renameExists": "An entry already exists at {path}.",
+  "errors.files.renameFailed": "Could not rename {path}: {reason}",
+  "errors.files.removeFailed": "Could not remove the selected entries: {reason}",
+  "errors.files.textNotRegular": "This path does not point to a regular file: {path}",
+  "errors.files.textTooLarge": "The text editor limit is {maxBytes} bytes.",
+  "errors.files.textBinary": "Cannot open {path} as text because it contains a NUL byte.",
+  "errors.files.textReadFailed": "Could not read {path}: {reason}",
+  "errors.files.textWriteFailed": "Could not save {path}: {reason}"
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -1243,5 +1256,18 @@ export const zhCN = {
   "errors.files.listStatus": "目录列表脚本以状态 {status} 退出",
   "errors.files.uploadCannotRead": "无法读取（不会复制文件夹）",
   "errors.files.uploadEnded": "Guest 程序已结束",
-  "errors.files.programFailed": "Guest 程序执行失败"
+  "errors.files.programFailed": "Guest 程序执行失败",
+  "errors.files.noPaths": "请至少选择一个 Guest 条目。",
+  "errors.files.invalidName": "请输入不含斜杠或控制字符的名称，且名称不能为 . 或 ..。",
+  "errors.files.nameTooLong": "名称的 UTF-8 长度不得超过 255 字节。",
+  "errors.files.invalidEntryPath": "需要指向 Guest 根目录下某个条目的绝对路径：{path}",
+  "errors.files.mkdirFailed": "无法创建目录 {path}：{reason}",
+  "errors.files.renameExists": "{path} 处已有条目。",
+  "errors.files.renameFailed": "无法重命名 {path}：{reason}",
+  "errors.files.removeFailed": "无法删除所选条目：{reason}",
+  "errors.files.textNotRegular": "此路径未指向普通文件：{path}",
+  "errors.files.textTooLarge": "文本编辑器的大小上限为 {maxBytes} 字节。",
+  "errors.files.textBinary": "{path} 含有 NUL 字节，无法作为文本打开。",
+  "errors.files.textReadFailed": "无法读取 {path}：{reason}",
+  "errors.files.textWriteFailed": "无法保存 {path}：{reason}"
 } satisfies Record<MessageKey, string>;
