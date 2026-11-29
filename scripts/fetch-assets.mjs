@@ -116,8 +116,9 @@ async function fetchToTempFile(asset) {
 
   const dest = join(ROOT, asset.dest);
   await mkdir(dirname(dest), { recursive: true });
-  const temp = `${dest}.part-${process.pid}`;
+  const temp = `${dest}.part`;
   try {
+    await rm(temp, { force: true });
     await pipeline(Readable.fromWeb(response.body), createWriteStream(temp));
     return temp;
   } catch (error) {
@@ -204,31 +205,7 @@ async function copyLicenses() {
   }
 }
 
-/**
- * Node's global fetch ignores HTTP(S)_PROXY unless the process was started
- * with `--use-env-proxy`. That flag must be set before bootstrap, so when a
- * proxy is configured and it is not active yet, re-run this script once with
- * the flag instead of failing with an opaque "fetch failed".
- */
-async function ensureProxySupport() {
-  const proxyConfigured = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"].some(
-    (name) => process.env[name],
-  );
-  if (!proxyConfigured || process.env.FETCH_ASSETS_REEXEC === "1") return;
-  if (process.execArgv.some((arg) => arg.startsWith("--use-env-proxy"))) return;
-
-  const { spawnSync } = await import("node:child_process");
-  const result = spawnSync(
-    process.execPath,
-    ["--use-env-proxy", "--no-warnings", fileURLToPath(import.meta.url), ...process.argv.slice(2)],
-    { stdio: "inherit", env: { ...process.env, FETCH_ASSETS_REEXEC: "1" } },
-  );
-  if (result.error) throw result.error;
-  process.exit(result.status ?? 1);
-}
-
 async function main() {
-  await ensureProxySupport();
   log(`release ${RELEASE_TAG}`);
   await Promise.all(ASSETS.map((asset) => ensureAsset(asset)));
   await copyLicenses();
