@@ -17,7 +17,7 @@ import DisplaySlot from "./components/DisplaySlot";
 import FileBrowserDialog from "./components/FileBrowserDialog";
 import SettingsDialog from "./components/SettingsDialog";
 import StorageDialog from "./components/StorageDialog";
-import TerminalTabs, { type TerminalTabInfo } from "./components/TerminalTabs";
+import type { TerminalTabInfo } from "./components/TerminalTabs";
 import TerminalView, { type ToastTone } from "./components/TerminalView";
 import TopBar, { type DialogKind } from "./components/TopBar";
 import { I18nProvider, createI18nValue, useI18n } from "./i18n/I18nContext";
@@ -310,6 +310,36 @@ export default function App() {
   const activeTabId = tabs.some((tab) => tab.id === snapshot.activeTab)
     ? snapshot.activeTab
     : "console";
+
+  useEffect(() => {
+    if (!running || openDialog !== null) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey &&
+          (key === "t" || key === "w")) {
+        // The terminal input handler would otherwise consume these browser shortcuts.
+        event.stopPropagation();
+        return;
+      }
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+      if (key !== "t" && key !== "w" && !/^[1-9]$/.test(key)) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      if (key === "t") {
+        handleNewShell();
+      } else if (key === "w") {
+        if (activeTabId !== "console") handleCloseShell(activeTabId);
+      } else {
+        const tab = tabs[Number(key) - 1];
+        if (tab) handleSelectTab(tab.id);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [running, openDialog, tabs, activeTabId, handleNewShell, handleCloseShell, handleSelectTab]);
+
   const vm = running ? kernelController.kernel : null;
   // BusyBox boots to /root; distro images log in as an unprivileged user whose
   // home is /home/user, so that is where the file browser starts.
@@ -378,19 +408,17 @@ export default function App() {
       <main className="workspace">
         {running ? (
           <>
-            <TerminalTabs
+            <TerminalView
+              controller={kernelController}
               tabs={tabs}
               activeTab={activeTabId}
               canOpenShell={snapshot.shells.length < MAX_SHELLS}
               onSelect={handleSelectTab}
               onClose={handleCloseShell}
               onNewShell={handleNewShell}
-            />
-            <TerminalView
-              controller={kernelController}
-              tabs={tabs}
-              activeTab={activeTabId}
               fontSize={preferences.terminalFontSize}
+              terminalRenderer={preferences.terminalRenderer}
+              shortcutsEnabled={openDialog === null}
               vm={vm}
               onActiveSize={handleActiveSize}
               onToast={showToast}

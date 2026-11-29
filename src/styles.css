@@ -51,7 +51,8 @@ body {
 
 button,
 select,
-input {
+input,
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -420,17 +421,45 @@ input {
 
 /* --- Terminal tabs ------------------------------------------------------ */
 
-.terminal-tabs {
+.terminal-tab-bar {
   display: flex;
   flex: 0 0 auto;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+
+.terminal-tabs {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
   align-items: flex-end;
   gap: 3px;
   padding: 6px 10px 0;
   overflow-x: auto;
   overflow-y: hidden;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-panel);
   scrollbar-width: thin;
+}
+
+.terminal-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 8px;
+  border-left: 1px solid var(--border);
+}
+
+.btn.terminal-action {
+  min-height: 26px;
+  padding: 2px 7px;
+  font-size: 11.5px;
+}
+
+.terminal-action[aria-expanded="true"],
+.terminal-action[aria-pressed="true"] {
+  border-color: var(--border-strong);
+  background: var(--bg-input);
+  color: var(--text);
 }
 
 .tab {
@@ -568,6 +597,77 @@ input {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
+}
+
+.terminal-overlay {
+  position: absolute;
+  z-index: 3;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow);
+}
+
+.terminal-search,
+.terminal-paste {
+  top: 8px;
+  right: 12px;
+  max-width: calc(100% - 24px);
+}
+
+.terminal-search {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.terminal-search .input {
+  width: 180px;
+  height: 26px;
+}
+
+.terminal-search-count {
+  min-width: 42px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.terminal-paste {
+  display: grid;
+  gap: 8px;
+  width: 340px;
+  padding: 10px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.terminal-paste textarea {
+  height: auto;
+  min-height: 68px;
+  padding: 6px 8px;
+  resize: vertical;
+}
+
+.terminal-paste-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.terminal-context {
+  z-index: 4;
+  display: grid;
+  min-width: 100px;
+  max-height: 100%;
+  overflow-y: auto;
+}
+
+.terminal-context .terminal-action {
+  justify-content: flex-start;
 }
 
 .terminal-pane {

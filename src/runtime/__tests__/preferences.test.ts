@@ -45,6 +45,7 @@ describe("preferences defaults", () => {
       persistData: true,
       wispUrl: "",
       terminalFontSize: DEFAULT_TERMINAL_FONT_SIZE,
+      terminalRenderer: "dom",
       language: "auto",
     });
   });
@@ -71,6 +72,7 @@ describe("preferences sanitization", () => {
       persistData: "yes",
       wispUrl: "  wss://wisp.example.com/  ",
       terminalFontSize: 100,
+      terminalRenderer: "canvas",
       language: "fr",
     });
 
@@ -82,6 +84,7 @@ describe("preferences sanitization", () => {
     expect(clean.persistData).toBe(true);
     expect(clean.wispUrl).toBe("wss://wisp.example.com/");
     expect(clean.terminalFontSize).toBe(24);
+    expect(clean.terminalRenderer).toBe("dom");
     expect(clean.language).toBe("auto");
   });
 
@@ -119,12 +122,14 @@ describe("preferences persistence", () => {
       persistData: false,
       wispUrl: "wss://wisp.example.com/",
       terminalFontSize: 15,
+      terminalRenderer: "webgl",
       language: "zh-CN",
     });
 
     expect(localStorage.getItem(PREFERENCE_STORAGE_KEY)).toBe(JSON.stringify(saved));
     expect(PREFERENCE_STORAGE_KEY).toBe("ext-unkernel:v1:preferences");
     expect(loadPreferences()).toEqual(saved);
+    expect(loadPreferences().terminalRenderer).toBe("webgl");
     expect(loadPreferences()).not.toBe(saved);
   });
 
@@ -137,7 +142,7 @@ describe("preferences persistence", () => {
     expect(loadPreferences().language).toBe("auto");
   });
 
-  it("loads a legacy preference object without a language field as auto", () => {
+  it("supplies language and renderer defaults for legacy preferences", () => {
     localStorage.setItem(
       PREFERENCE_STORAGE_KEY,
       JSON.stringify({
@@ -155,6 +160,7 @@ describe("preferences persistence", () => {
       selectedDistroId: "none",
       persistData: false,
       terminalFontSize: 12,
+      terminalRenderer: "dom",
       language: "auto",
     });
   });

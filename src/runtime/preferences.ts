@@ -21,6 +21,8 @@ export interface CustomDistro {
   description?: string;
 }
 
+export type TerminalRenderer = "dom" | "webgl";
+
 export interface Preferences {
   /** "alpine" | "none" | the id of a custom distro. */
   selectedDistroId: string;
@@ -32,6 +34,7 @@ export interface Preferences {
   /** Wisp proxy URL; "" means offline. */
   wispUrl: string;
   terminalFontSize: number;
+  terminalRenderer: TerminalRenderer;
   /** Interface language: "auto" follows navigator.languages. */
   language: LanguagePreference;
 }
@@ -50,6 +53,7 @@ export function defaultPreferences(): Preferences {
     persistData: true,
     wispUrl: "",
     terminalFontSize: DEFAULT_TERMINAL_FONT_SIZE,
+    terminalRenderer: "dom",
     language: "auto",
   };
 }
@@ -97,6 +101,7 @@ export function sanitizePreferences(value: unknown): Preferences {
     persistData: typeof raw.persistData === "boolean" ? raw.persistData : defaults.persistData,
     wispUrl: typeof raw.wispUrl === "string" ? raw.wispUrl.trim() : defaults.wispUrl,
     terminalFontSize: sanitizeTerminalFontSize(raw.terminalFontSize),
+    terminalRenderer: raw.terminalRenderer === "webgl" ? "webgl" : "dom",
     language: sanitizeLanguagePreference(raw.language),
   };
 }

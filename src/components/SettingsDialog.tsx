@@ -602,6 +602,24 @@ header Access-Control-Expose-Headers "Content-Range, ETag, Last-Modified"`}</pre
           />
           <span className="range-value">{preferences.terminalFontSize}px</span>
         </label>
+        <label className="range-row" htmlFor="settings-renderer">
+          <span className="form-field-label">{t("settings.runtime.renderer")}</span>
+          <select
+            id="settings-renderer"
+            className="input"
+            value={preferences.terminalRenderer}
+            aria-describedby="settings-renderer-hint"
+            onChange={(event) =>
+              onChange({ terminalRenderer: event.target.value === "webgl" ? "webgl" : "dom" })
+            }
+          >
+            <option value="dom">{t("settings.runtime.rendererDom")}</option>
+            <option value="webgl">{t("settings.runtime.rendererWebgl")}</option>
+          </select>
+        </label>
+        <p className="dialog-hint" id="settings-renderer-hint">
+          {t("settings.runtime.rendererHint")}
+        </p>
       </section>
 
       <section className="dialog-section" aria-labelledby="settings-wisp-title">
