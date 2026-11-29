@@ -9,6 +9,7 @@ import {
   type DirectoryEntry,
 } from "../runtime/files";
 import ModalFrame from "./ModalFrame";
+import TextEditorPanel from "./TextEditorPanel";
 
 export interface FileBrowserDialogProps {
   /** The live kernel handle; null when no VM runs (the dialog then explains why). */
@@ -102,6 +103,7 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
   const [currentDir, setCurrentDir] = useState(defaultDir);
   const [pathInput, setPathInput] = useState(defaultDir);
   const [entries, setEntries] = useState<DirectoryEntry[]>([]);
+  const [editingEntry, setEditingEntry] = useState<DirectoryEntry | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const [listing, setListing] = useState(Boolean(vm));
   const [listError, setListError] = useState<string | null>(null);
@@ -156,6 +158,7 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
 
   const navigate = useCallback((dir: string) => {
     const next = normalizePath(dir, "/");
+    setEditingEntry(null);
     setCurrentDir(next);
     setPathInput(next);
     setActionError(null);
@@ -401,15 +404,17 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
     );
   }
 
-  return (
-    <ModalFrame
-      id="dialog-files-title"
-      title={t("files.title")}
-      subtitle={t("files.subtitle")}
-      size="lg"
-      footer={footer}
-      onClose={onClose}
-    >
+  const content = editingEntry ? (
+    <TextEditorPanel
+      key={editingEntry.path}
+      vm={vm}
+      filePath={editingEntry.path}
+      fileName={editingEntry.name}
+      onSaved={refresh}
+      onClose={() => setEditingEntry(null)}
+    />
+  ) : (
+    <>
       <div className="file-toolbar">
         <nav className="breadcrumbs" aria-label={t("files.breadcrumbsAria")}>
           {crumbs.map((crumb, index) => {
@@ -701,6 +706,7 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
               <tbody>
                 {entries.map((entry) => {
                   const navigable = entry.kind === "dir" || entry.kind === "symlink";
+                  const editable = entry.kind === "file";
                   return (
                     <tr key={entry.path} className="file-row">
                       <td className="file-select-cell">
@@ -713,20 +719,19 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
                         />
                       </td>
                       <td className="file-name-cell">
-                        {navigable ? (
+                        {navigable || editable ? (
                           <button
                             type="button"
                             className="file-open"
                             disabled={actionsDisabled}
-                            onClick={() => navigate(entry.path)}
+                            onClick={() => editable ? setEditingEntry(entry) : navigate(entry.path)}
                             title={
-                              entry.kind === "symlink"
-                                ? t("files.symlinkTitle")
-                                : t("files.dirTitle")
+                              editable ? t("files.editor.open")
+                                : entry.kind === "symlink" ? t("files.symlinkTitle") : t("files.dirTitle")
                             }
                           >
                             <span className={`file-icon is-${entry.kind}`} aria-hidden="true">
-                              {entry.kind === "symlink" ? "↗" : "▸"}
+                              {editable ? "·" : entry.kind === "symlink" ? "↗" : "▸"}
                             </span>
                             <span className="file-name">{entry.name}</span>
                           </button>
@@ -797,6 +802,19 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
           </div>
         ) : null}
       </div>
+    </>
+  );
+
+  return (
+    <ModalFrame
+      id="dialog-files-title"
+      title={t("files.title")}
+      subtitle={editingEntry ? undefined : t("files.subtitle")}
+      size="lg"
+      footer={footer}
+      onClose={onClose}
+    >
+      {content}
     </ModalFrame>
   );
 }

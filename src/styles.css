@@ -2318,6 +2318,56 @@ textarea {
   margin-inline-start: 4px;
 }
 
+.text-editor-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.text-editor-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.text-editor-path {
+  flex: 1 1 180px;
+  min-width: 0;
+  color: var(--text);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.text-editor-count {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.text-editor-count.is-over-limit {
+  color: var(--warning);
+}
+
+.text-editor-textarea {
+  width: 100%;
+  height: clamp(160px, 46vh, 440px);
+  padding: 10px 12px;
+  resize: vertical;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text);
+  font: 12px/1.5 var(--font-mono);
+  tab-size: 4;
+}
+
+.text-editor-textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 /* --- Storage dialog ----------------------------------------------------- */
 
 .stat-grid {
