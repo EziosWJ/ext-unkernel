@@ -818,7 +818,7 @@ textarea {
 
 .upload-panel-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
 }
 
@@ -2092,6 +2092,27 @@ textarea {
   min-width: 0;
 }
 
+.file-edit-form {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  overflow-wrap: anywhere;
+}
+
+.file-edit-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.file-edit-controls .input {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 .transfer-panel {
   margin-top: 10px;
   padding: 8px 10px;
@@ -2102,7 +2123,7 @@ textarea {
 
 .transfer-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
 }
 
@@ -2137,6 +2158,15 @@ textarea {
   transition: width 90ms linear;
 }
 
+.transfer-fill.is-indeterminate {
+  width: 35%;
+  animation: transfer-sweep 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes transfer-sweep {
+  to { transform: translateX(185%); }
+}
+
 .transfer-meta {
   color: var(--text-muted);
   font-family: var(--font-mono);
@@ -2157,6 +2187,7 @@ textarea {
 }
 
 .file-table {
+  min-width: 600px;
   table-layout: fixed;
 }
 
@@ -2170,16 +2201,43 @@ textarea {
   max-height: min(46vh, 440px);
 }
 
-.file-table th:nth-child(2) {
+.file-table .file-select-cell {
+  width: 34px;
+  text-align: center;
+}
+
+.file-select-cell input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  vertical-align: middle;
+  accent-color: var(--accent);
+}
+
+.file-table .file-size-col {
   width: 84px;
 }
 
-.file-table th:nth-child(3) {
+.file-table .file-modified-col {
   width: 150px;
 }
 
-.file-table th:nth-child(4) {
-  width: 136px;
+.file-table .file-actions-col {
+  width: 236px;
+}
+
+.file-drop-area {
+  position: relative;
+}
+
+.file-drop-overlay {
+  inset: 0;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(13, 18, 30, 0.72);
+  backdrop-filter: none;
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .file-row:hover {
@@ -2254,6 +2312,10 @@ textarea {
 .file-actions {
   text-align: right;
   white-space: nowrap;
+}
+
+.file-actions .btn + .btn {
+  margin-inline-start: 4px;
 }
 
 /* --- Storage dialog ----------------------------------------------------- */
@@ -2459,12 +2521,8 @@ textarea {
     gap: 2px;
   }
 
-  .file-table th:nth-child(3) {
+  .file-table .file-modified-col {
     width: 128px;
-  }
-
-  .file-table th:nth-child(4) {
-    width: 124px;
   }
 }
 

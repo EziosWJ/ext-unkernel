@@ -327,9 +327,11 @@ export default function TerminalView({
   const [dragging, setDragging] = useState(false);
   const [upload, setUpload] = useState<UploadProgress | null>(null);
   const dragDepth = useRef(0);
-  const uploading = useRef(false);
+  const uploadAbortRef = useRef<AbortController | null>(null);
   const onToastRef = useRef(onToast);
   onToastRef.current = onToast;
+
+  useEffect(() => () => uploadAbortRef.current?.abort(), [vm]);
 
   const copyText = async (text: string) => {
     const copied = await copyTextToClipboard(text);
@@ -485,12 +487,13 @@ export default function TerminalView({
       onToastRef.current(t("terminal.uploadNeedsVm"), "error");
       return;
     }
-    if (uploading.current) {
+    if (uploadAbortRef.current) {
       onToastRef.current(t("terminal.uploadInProgress"), "info");
       return;
     }
 
-    uploading.current = true;
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
     void (async () => {
       try {
         for (let index = 0; index < files.length; index += 1) {
@@ -506,9 +509,10 @@ export default function TerminalView({
           let lastPaint = 0;
           try {
             const path = await uploadFile(vm, file, {
+              signal: controller.signal,
               onBytes: (sent) => {
                 const now = performance.now();
-                if (sent >= file.size || now - lastPaint > 80) {
+                if (!controller.signal.aborted && (sent >= file.size || now - lastPaint > 80)) {
                   lastPaint = now;
                   setUpload({ ...progress, sent });
                 }
@@ -519,6 +523,10 @@ export default function TerminalView({
               "success",
             );
           } catch (err) {
+            if (err instanceof Error && err.name === "AbortError") {
+              onToastRef.current(t("files.uploadCancelled"), "info");
+              break;
+            }
             onToastRef.current(
               t("terminal.uploadFailed", { detail: errorMessage(err) }),
               "error",
@@ -526,7 +534,7 @@ export default function TerminalView({
           }
         }
       } finally {
-        uploading.current = false;
+        uploadAbortRef.current = null;
         setUpload(null);
       }
     })();
@@ -748,6 +756,13 @@ export default function TerminalView({
                   ? `${upload.index}/${upload.count}`
                   : t("terminal.uploading")}
               </span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => uploadAbortRef.current?.abort()}
+              >
+                {t("common.cancel")}
+              </button>
             </div>
             <div
               className="upload-panel-track"

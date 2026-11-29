@@ -1,12 +1,13 @@
-// Guest file browser (spec 5.3 / Task 5): browses the running guest's
-// directories through one POSIX/BusyBox-safe vm.exec script (listDirectory),
-// streams a file (or a whole folder as <name>.tar.gz) back to the browser with
-// readPaths(), and streams host files into the current directory with
-// uploadFile(). Bytes never linger in page memory beyond one download Blob.
-import { Fragment, useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  Fragment, useCallback, useEffect, useRef, useState,
+  type ChangeEvent, type DragEvent, type FormEvent,
+} from "react";
 import type { KernelHandle } from "unkernel/web";
 import { useI18n } from "../i18n/I18nContext";
-import { listDirectory, readPaths, uploadFile, type DirectoryEntry } from "../runtime/files";
+import {
+  createDirectory, listDirectory, readPaths, removeEntries, renameEntry, uploadFile,
+  type DirectoryEntry,
+} from "../runtime/files";
 import ModalFrame from "./ModalFrame";
 
 export interface FileBrowserDialogProps {
@@ -24,6 +25,17 @@ interface UploadProgress {
   index: number;
   count: number;
 }
+
+interface DownloadProgress {
+  name: string;
+  received: number;
+  total: number | null;
+}
+
+type FileAction =
+  | { kind: "mkdir"; name: string }
+  | { kind: "rename"; entry: DirectoryEntry; name: string }
+  | { kind: "delete"; paths: string[]; name?: string };
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -94,19 +106,29 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
   const [listing, setListing] = useState(Boolean(vm));
   const [listError, setListError] = useState<string | null>(null);
   const [reloadSeq, setReloadSeq] = useState(0);
-  const [busyPath, setBusyPath] = useState<string | null>(null);
+  const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
+  const [action, setAction] = useState<FileAction | null>(null);
+  const [managing, setManaging] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const [upload, setUpload] = useState<UploadProgress | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [download, setDownload] = useState<DownloadProgress | null>(null);
+  const [notice, setNotice] = useState<{ message: string; tone: "info" | "success" } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const loadSeq = useRef(0);
-  const transferRef = useRef(false);
+  const transferAbortRef = useRef<AbortController | null>(null);
+  const dragDepth = useRef(0);
 
-  const transferBusy = busyPath !== null || upload !== null;
+  const busy = managing || upload !== null || download !== null;
+  const actionsDisabled = listing || busy;
+
+  useEffect(() => () => transferAbortRef.current?.abort(), [vm]);
 
   // One listing per directory/visibility change, with the latest request only.
   useEffect(() => {
+    setSelectedPaths(new Set());
+    setAction(null);
     if (!vm) return undefined;
     const seq = ++loadSeq.current;
     let cancelled = false;
@@ -146,45 +168,67 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
 
   const handleGo = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (transferBusy) return;
+    if (busy) return;
     const next = normalizePath(pathInput, currentDir);
     navigate(next);
   };
 
-  const handleDownload = async (entry: DirectoryEntry) => {
-    if (!vm || transferRef.current) return;
-    transferRef.current = true;
-    setBusyPath(entry.path);
+  const handleDownload = async (paths: string[]) => {
+    if (!vm || actionsDisabled || transferAbortRef.current || paths.length === 0) return;
+    const entry = paths.length === 1 ? entries.find(({ path }) => path === paths[0]) : undefined;
+    const name = entry?.name ?? "files.tar.gz";
+    const progress: DownloadProgress = {
+      name: entry?.kind === "dir" ? `${name}.tar.gz` : name,
+      received: 0,
+      total: entry?.kind === "file" ? entry.size : null,
+    };
+    const controller = new AbortController();
+    transferAbortRef.current = controller;
+    setDownload(progress);
     setActionError(null);
     setNotice(null);
+    let lastPaint = 0;
     try {
-      // A single file comes back as-is; a directory (or symlink to one) is
-      // packed by readPaths() as <name>.tar.gz.
-      const result = await readPaths(vm, [entry.path]);
+      const result = await readPaths(vm, paths, {
+        signal: controller.signal,
+        onBytes: (received) => {
+          const now = performance.now();
+          if (!controller.signal.aborted && (received === progress.total || now - lastPaint > 80)) {
+            lastPaint = now;
+            setDownload({ ...progress, received });
+          }
+        },
+      });
+      controller.signal.throwIfAborted();
       saveBlob(result.blob, result.name);
-      setNotice(
-        t("files.downloaded", {
+      setNotice({
+        tone: "success",
+        message: t("files.downloaded", {
           name: result.name,
           size: formatBytes(result.blob.size),
         }),
-      );
+      });
     } catch (error) {
-      setActionError(
-        t("files.downloadFailed", { name: entry.name, detail: errorMessage(error) }),
-      );
+      if (error instanceof Error && error.name === "AbortError") {
+        setNotice({ tone: "info", message: t("files.downloadCancelled") });
+      } else {
+        setActionError(t("files.downloadFailed", { name, detail: errorMessage(error) }));
+      }
     } finally {
-      transferRef.current = false;
-      setBusyPath(null);
+      transferAbortRef.current = null;
+      setDownload(null);
     }
   };
 
   const handleUpload = async (files: File[]) => {
-    if (!vm || files.length === 0 || transferRef.current) return;
-    transferRef.current = true;
+    if (!vm || busy || files.length === 0 || transferAbortRef.current) return;
+    const controller = new AbortController();
+    transferAbortRef.current = controller;
     setActionError(null);
     setNotice(null);
     const failures: string[] = [];
     let uploaded = 0;
+    let cancelled = false;
     try {
       for (let index = 0; index < files.length; index += 1) {
         const file = files[index]!;
@@ -195,14 +239,15 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
           index: index + 1,
           count: files.length,
         };
-        setUpload({ ...progress });
+        setUpload(progress);
         let lastPaint = 0;
         try {
           await uploadFile(vm, file, {
             dir: currentDir,
+            signal: controller.signal,
             onBytes: (sent) => {
               const now = performance.now();
-              if (sent >= file.size || now - lastPaint > 80) {
+              if (!controller.signal.aborted && (sent >= file.size || now - lastPaint > 80)) {
                 lastPaint = now;
                 setUpload({ ...progress, sent });
               }
@@ -210,20 +255,27 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
           });
           uploaded += 1;
         } catch (error) {
+          if (error instanceof Error && error.name === "AbortError") {
+            cancelled = true;
+            break;
+          }
           failures.push(errorMessage(error));
         }
       }
     } finally {
-      transferRef.current = false;
+      transferAbortRef.current = null;
       setUpload(null);
     }
     refresh();
-    if (uploaded > 0) {
-      setNotice(
-        uploaded === 1
+    if (cancelled) {
+      setNotice({ tone: "info", message: t("files.uploadCancelled") });
+    } else if (uploaded > 0) {
+      setNotice({
+        tone: "success",
+        message: uploaded === 1
           ? t("files.uploadedOne", { dir: currentDir })
           : t("files.uploadedMany", { count: uploaded, dir: currentDir }),
-      );
+      });
     }
     if (failures.length > 0) {
       setActionError(
@@ -243,13 +295,87 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
     void handleUpload(files);
   };
 
-  const percent = upload
-    ? upload.total > 0
-      ? Math.min(100, Math.round((upload.sent / upload.total) * 100))
-      : 100
-    : 0;
+  const handleDragEnter = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    dragDepth.current += 1;
+    setDragging(true);
+  };
+
+  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = busy ? "none" : "copy";
+  };
+
+  const handleDragLeave = () => {
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragging(false);
+  };
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    dragDepth.current = 0;
+    setDragging(false);
+    void handleUpload(Array.from(event.dataTransfer.files));
+  };
+
+  const openAction = (next: FileAction | null) => {
+    setActionError(null);
+    setNotice(null);
+    setAction(next);
+  };
+
+  const handleFileAction = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!vm || !action || actionsDisabled || transferAbortRef.current) return;
+    setManaging(true);
+    setActionError(null);
+    setNotice(null);
+    try {
+      switch (action.kind) {
+        case "mkdir":
+          await createDirectory(vm, currentDir, action.name);
+          break;
+        case "rename":
+          await renameEntry(vm, action.entry.path, action.name);
+          break;
+        case "delete":
+          await removeEntries(vm, action.paths);
+          break;
+      }
+      refresh();
+    } catch (error) {
+      setActionError(errorMessage(error));
+      // A batch delete may have removed some entries before it failed.
+      if (action.kind === "delete") refresh();
+    } finally {
+      setManaging(false);
+    }
+  };
+
+  const changeSelection = (paths: Set<string>) => {
+    setSelectedPaths(paths);
+    if (action?.kind === "delete" && action.name === undefined) setAction(null);
+  };
+
+  const togglePath = (path: string, checked: boolean) => {
+    const next = new Set(selectedPaths);
+    if (checked) next.add(path);
+    else next.delete(path);
+    changeSelection(next);
+  };
+
+  const allSelected = entries.length > 0 && selectedPaths.size === entries.length;
+  const transfer = upload ?? download;
+  const bytes = upload?.sent ?? download?.received ?? 0;
+  const total = transfer?.total ?? null;
+  const percent = total === null
+    ? undefined
+    : total === 0 ? 100 : Math.min(100, Math.round((bytes / total) * 100));
   const crumbs = breadcrumbSegments(currentDir);
-  const parentDisabled = transferBusy || currentDir === "/";
+  const parentDisabled = busy || currentDir === "/";
 
   const footer = (
     <button type="button" className="btn" onClick={onClose}>
@@ -303,7 +429,7 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
                   <button
                     type="button"
                     className="crumb"
-                    disabled={transferBusy}
+                    disabled={busy}
                     onClick={() => navigate(crumb.path)}
                     title={t("files.goTo", { path: crumb.path })}
                   >
@@ -328,7 +454,7 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
             <input
               type="checkbox"
               checked={showHidden}
-              disabled={listing || transferBusy}
+              disabled={actionsDisabled}
               onChange={(event) => setShowHidden(event.target.checked)}
             />
             <span>{t("files.showHidden")}</span>
@@ -336,7 +462,7 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
           <button
             type="button"
             className="btn btn-sm"
-            disabled={listing || transferBusy}
+            disabled={actionsDisabled}
             onClick={refresh}
             title={t("files.refreshTitle")}
           >
@@ -345,12 +471,41 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
           <button
             type="button"
             className="btn btn-sm btn-accent"
-            disabled={transferBusy}
+            disabled={busy}
             onClick={() => fileInputRef.current?.click()}
             title={t("files.uploadTitle", { dir: currentDir })}
           >
             {t("files.upload")}
           </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={actionsDisabled}
+            aria-expanded={action?.kind === "mkdir"}
+            onClick={() => openAction(action?.kind === "mkdir" ? null : { kind: "mkdir", name: "" })}
+          >
+            {t("files.newFolder")}
+          </button>
+          {selectedPaths.size > 0 ? (
+            <>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={actionsDisabled}
+                onClick={() => void handleDownload([...selectedPaths])}
+              >
+                {t("files.downloadSelected")}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-danger"
+                disabled={actionsDisabled}
+                onClick={() => openAction({ kind: "delete", paths: [...selectedPaths] })}
+              >
+                {t("files.deleteSelected")}
+              </button>
+            </>
+          ) : null}
           <input
             ref={fileInputRef}
             className="visually-hidden"
@@ -377,22 +532,76 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
           onChange={(event) => setPathInput(event.target.value)}
           aria-invalid={listError !== null}
         />
-        <button type="submit" className="btn" disabled={transferBusy}>
+        <button type="submit" className="btn" disabled={busy}>
           {t("files.go")}
         </button>
       </form>
 
-      {upload ? (
-        <div className="transfer-panel" role="status" aria-live="polite">
+      {action?.kind === "delete" ? (
+        <form className="confirm-box" onSubmit={handleFileAction} aria-labelledby="files-delete-confirm">
+          <p id="files-delete-confirm">
+            {action.name
+              ? t("files.confirmDeleteOne", { name: action.name })
+              : t("files.confirmDeleteSelected", { count: action.paths.length })}
+          </p>
+          <div className="button-row">
+            <button type="submit" className="btn btn-sm btn-danger" disabled={actionsDisabled}>
+              {t("files.delete")}
+            </button>
+            <button type="button" className="btn btn-sm" autoFocus disabled={busy} onClick={() => openAction(null)}>
+              {t("common.cancel")}
+            </button>
+          </div>
+        </form>
+      ) : action ? (
+        <form
+          key={action.kind === "rename" ? action.entry.path : "mkdir"}
+          className="file-edit-form"
+          onSubmit={handleFileAction}
+        >
+          <label htmlFor="files-edit-name">
+            {action.kind === "mkdir" ? t("files.folderName") : t("files.renameName", { name: action.entry.name })}
+          </label>
+          <div className="file-edit-controls">
+            <input
+              id="files-edit-name"
+              className="input input-mono"
+              value={action.name}
+              onChange={(event) => setAction({ ...action, name: event.target.value })}
+              disabled={busy}
+              autoFocus
+              required
+              spellCheck={false}
+              autoComplete="off"
+            />
+            <button type="submit" className="btn btn-sm btn-accent" disabled={actionsDisabled}>
+              {t(action.kind === "mkdir" ? "files.create" : "files.rename")}
+            </button>
+            <button type="button" className="btn btn-sm" disabled={busy} onClick={() => openAction(null)}>
+              {t("common.cancel")}
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {transfer ? (
+        <div className="transfer-panel">
           <div className="transfer-head">
-            <span className="transfer-name" title={upload.name}>
-              {upload.name}
+            <span className="transfer-name" title={transfer.name}>
+              {transfer.name}
             </span>
             <span className="transfer-count">
-              {upload.count > 1
-                ? `${upload.index}/${upload.count}`
-                : t("files.uploading")}
+              {upload
+                ? upload.count > 1 ? `${upload.index}/${upload.count}` : t("files.uploading")
+                : t("files.downloading")}
             </span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => transferAbortRef.current?.abort()}
+            >
+              {t("common.cancel")}
+            </button>
           </div>
           <div
             className="transfer-track"
@@ -400,12 +609,17 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={percent}
-            aria-label={t("files.progressAria")}
+            aria-label={t(upload ? "files.progressAria" : "files.downloadProgressAria")}
           >
-            <div className="transfer-fill" style={{ width: `${percent}%` }} />
+            <div
+              className={percent === undefined ? "transfer-fill is-indeterminate" : "transfer-fill"}
+              style={percent === undefined ? undefined : { width: `${percent}%` }}
+            />
           </div>
           <div className="transfer-meta">
-            {formatBytes(upload.sent)} / {formatBytes(upload.total)} · {percent}%
+            {total === null
+              ? t("files.bytesReceived", { size: formatBytes(bytes) })
+              : `${formatBytes(bytes)} / ${formatBytes(total)} · ${percent}%`}
           </div>
         </div>
       ) : null}
@@ -421,119 +635,168 @@ export default function FileBrowserDialog({ vm, defaultDir, onClose }: FileBrows
         </p>
       ) : null}
       {notice ? (
-        <p className="dialog-note is-good" role="status">
-          {notice}
+        <p className={notice.tone === "success" ? "dialog-note is-good" : "dialog-note"} role="status">
+          {notice.message}
         </p>
       ) : null}
 
-      {listing && entries.length === 0 ? (
-        <div className="file-state">
-          <span className="spinner spinner-sm" aria-hidden="true" />
-          {t("files.listing", { dir: currentDir })}
-        </div>
-      ) : null}
+      <div
+        className="file-drop-area"
+        onDragEnter={handleDragEnter}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+      >
+        {listing && entries.length === 0 ? (
+          <div className="file-state">
+            <span className="spinner spinner-sm" aria-hidden="true" />
+            {t("files.listing", { dir: currentDir })}
+          </div>
+        ) : null}
 
-      {!listing && !listError && entries.length === 0 ? (
-        <div className="file-state">
-          <span>
-            {currentDir === "/"
-              ? showHidden
-                ? t("files.emptyRootHidden")
-                : t("files.emptyRoot")
-              : showHidden
-                ? t("files.emptyDirHidden")
-                : t("files.emptyDir")}
-          </span>
-        </div>
-      ) : null}
+        {!listing && !listError && entries.length === 0 ? (
+          <div className="file-state">
+            <span>
+              {currentDir === "/"
+                ? showHidden
+                  ? t("files.emptyRootHidden")
+                  : t("files.emptyRoot")
+                : showHidden
+                  ? t("files.emptyDirHidden")
+                  : t("files.emptyDir")}
+            </span>
+          </div>
+        ) : null}
 
-      {entries.length > 0 ? (
-        <div className="file-table-wrap">
-          <table className="file-table">
-            <caption className="visually-hidden">
-              {t("files.caption", { dir: currentDir })}
-            </caption>
-            <thead>
-              <tr>
-                <th scope="col">{t("common.name")}</th>
-                <th scope="col">{t("common.size")}</th>
-                <th scope="col">{t("common.modified")}</th>
-                <th scope="col">
-                  <span className="visually-hidden">{t("common.actions")}</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {entries.map((entry) => {
-                const navigable = entry.kind === "dir" || entry.kind === "symlink";
-                return (
-                  <tr key={entry.path} className="file-row">
-                    <td className="file-name-cell">
-                      {navigable ? (
-                        <button
-                          type="button"
-                          className="file-open"
-                          disabled={transferBusy || listing}
-                          onClick={() => navigate(entry.path)}
-                          title={
-                            entry.kind === "symlink"
-                              ? t("files.symlinkTitle")
-                              : t("files.dirTitle")
-                          }
-                        >
-                          <span className={`file-icon is-${entry.kind}`} aria-hidden="true">
-                            {entry.kind === "symlink" ? "↗" : "▸"}
+        {entries.length > 0 ? (
+          <div className="file-table-wrap">
+            <table className="file-table">
+              <caption className="visually-hidden">
+                {t("files.caption", { dir: currentDir })}
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col" className="file-select-cell">
+                    <input
+                      type="checkbox"
+                      aria-label={t("files.selectAll")}
+                      checked={allSelected}
+                      ref={(checkbox) => {
+                        if (checkbox) checkbox.indeterminate = !allSelected && selectedPaths.size > 0;
+                      }}
+                      disabled={actionsDisabled}
+                      onChange={(event) => {
+                        changeSelection(new Set(event.target.checked ? entries.map(({ path }) => path) : []));
+                      }}
+                    />
+                  </th>
+                  <th scope="col">{t("common.name")}</th>
+                  <th scope="col" className="file-size-col">{t("common.size")}</th>
+                  <th scope="col" className="file-modified-col">{t("common.modified")}</th>
+                  <th scope="col" className="file-actions-col">
+                    <span className="visually-hidden">{t("common.actions")}</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {entries.map((entry) => {
+                  const navigable = entry.kind === "dir" || entry.kind === "symlink";
+                  return (
+                    <tr key={entry.path} className="file-row">
+                      <td className="file-select-cell">
+                        <input
+                          type="checkbox"
+                          aria-label={t("files.selectEntry", { name: entry.name })}
+                          checked={selectedPaths.has(entry.path)}
+                          disabled={actionsDisabled}
+                          onChange={(event) => togglePath(entry.path, event.target.checked)}
+                        />
+                      </td>
+                      <td className="file-name-cell">
+                        {navigable ? (
+                          <button
+                            type="button"
+                            className="file-open"
+                            disabled={actionsDisabled}
+                            onClick={() => navigate(entry.path)}
+                            title={
+                              entry.kind === "symlink"
+                                ? t("files.symlinkTitle")
+                                : t("files.dirTitle")
+                            }
+                          >
+                            <span className={`file-icon is-${entry.kind}`} aria-hidden="true">
+                              {entry.kind === "symlink" ? "↗" : "▸"}
+                            </span>
+                            <span className="file-name">{entry.name}</span>
+                          </button>
+                        ) : (
+                          <span className="file-open is-static">
+                            <span className={`file-icon is-${entry.kind}`} aria-hidden="true">
+                              ·
+                            </span>
+                            <span className="file-name">{entry.name}</span>
                           </span>
-                          <span className="file-name">{entry.name}</span>
-                        </button>
-                      ) : (
-                        <span className="file-open is-static">
-                          <span className={`file-icon is-${entry.kind}`} aria-hidden="true">
-                            ·
-                          </span>
-                          <span className="file-name">{entry.name}</span>
-                        </span>
-                      )}
-                    </td>
-                    <td className="file-meta">
-                      {entry.kind === "dir" ? "—" : formatBytes(entry.size)}
-                    </td>
-                    <td className="file-meta">{formatTime(entry.mtime)}</td>
-                    <td className="file-actions">
-                      {entry.kind === "other" ? null : (
+                        )}
+                      </td>
+                      <td className="file-meta">
+                        {entry.kind === "dir" ? "—" : formatBytes(entry.size)}
+                      </td>
+                      <td className="file-meta">{formatTime(entry.mtime)}</td>
+                      <td className="file-actions">
+                        {entry.kind === "other" ? null : (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={actionsDisabled}
+                            onClick={() => void handleDownload([entry.path])}
+                            aria-label={
+                              entry.kind === "dir"
+                                ? t("files.downloadAriaDir", { name: entry.name })
+                                : t("files.downloadAria", { name: entry.name })
+                            }
+                            title={
+                              entry.kind === "dir"
+                                ? t("files.downloadDirTitle")
+                                : t("files.downloadFileTitle")
+                            }
+                          >
+                            {entry.kind === "dir" ? t("files.downloadTar") : t("files.download")}
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn btn-sm"
-                          disabled={transferBusy || listing}
-                          onClick={() => void handleDownload(entry)}
-                          aria-label={
-                            entry.kind === "dir"
-                              ? t("files.downloadAriaDir", { name: entry.name })
-                              : t("files.downloadAria", { name: entry.name })
-                          }
-                          title={
-                            entry.kind === "dir"
-                              ? t("files.downloadDirTitle")
-                              : t("files.downloadFileTitle")
-                          }
+                          disabled={actionsDisabled}
+                          aria-label={t("files.renameAria", { name: entry.name })}
+                          onClick={() => openAction({ kind: "rename", entry, name: entry.name })}
                         >
-                          {busyPath === entry.path
-                            ? t("files.preparing")
-                            : entry.kind === "dir"
-                              ? t("files.downloadTar")
-                              : t("files.download")}
+                          {t("files.rename")}
                         </button>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
-
-      <p className="dialog-hint">{t("files.hint", { dir: currentDir })}</p>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={actionsDisabled}
+                          aria-label={t("files.deleteAria", { name: entry.name })}
+                          onClick={() => openAction({ kind: "delete", paths: [entry.path], name: entry.name })}
+                        >
+                          {t("files.delete")}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+        <p className="dialog-hint">{t("files.hint", { dir: currentDir })}</p>
+        {dragging && !busy ? (
+          <div className="drop-overlay file-drop-overlay" aria-hidden="true">
+            {t("files.dropHere", { dir: currentDir })}
+          </div>
+        ) : null}
+      </div>
     </ModalFrame>
   );
 }
