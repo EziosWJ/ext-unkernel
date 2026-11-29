@@ -1,6 +1,6 @@
 # ext-unkernel 插件规格说明书（Spec）
 
-- **状态**：设计草案（已通过技术评估与设计评审，待进入 PoC 与 V1 实现）
+- **状态**：V1 基线已实现（含中英双语、90 项单元测试、`dist/de.jianwang.unkernel-0.1.0.zip` 打包与 Range 冒烟验证）；V1.1 完善规划（M1–M3）已对齐，待实施
 - **插件标识**：`de.jianwang.unkernel`
 - **适用宿主**：GoDesk（嵌入模式）与独立 `ext` 宿主（Extension Host v0.1.0+，Host API v1）
 - **约束红线**：纯 Web 前端插件（仅 `entry.web`）、零 Go/Lua 后端、零 Host API 依赖、不修改 GoDesk 核心代码
@@ -37,7 +37,9 @@ GoDesk 提供面向被管理主机的系统运维能力。用户在某些场景�
 
 ## 2. 产品范围
 
-### 2.1 V1 目标（首版）
+### 2.1 V1 目标（首版，已实现）
+
+> 当前代码库已完成 V1 全部基线功能与中英双语国际化（`zh-CN` / `en`）。
 
 - **环境预检**：启动前自动调用 `checkSupport()` 检测 WebAssembly、BigInt、JSPI，以及探测 IndexedDB、安全上下文、跨源隔离状态并在诊断区展示。
 - **Linux 镜像选择与生命周期**：
@@ -58,20 +60,39 @@ GoDesk 提供面向被管理主机的系统运维能力。用户在某些场景�
   - **Wisp 网络**：默认离线；设置面板预留 `wss://` Wisp 代理 URL 配置项（存入 `localStorage`），填入后启动即通过 SDK 启用 Guest TCP 联网。
   - **图形界面**：架构层预留 `DisplaySlot` 视图槽位与 `DisplayAdapter` 接口（覆盖 `display`/`evdev`/`gl`/`vk`），V1 保持关闭，不增加首版 UI 复杂度。
 
-### 2.2 V2 演进目标（预留，不在 V1 实现）
+### 2.2 V1.1 完善目标（M1–M3，已确认待实施）
+
+- **M1 · 稳定性修复与终端日常体验**：
+  - **修复同页重启磁盘自锁 Bug**：`src/runtime/storage.ts` 中 `acquireDiskLock()` 改为支持显式释放或同页生命周期复用，避免同一窗口内「启动 → 关机 → 再次启动」与自身锁冲突误降级为只读快照。
+  - **剪贴板与 OSC 52**：终端工具条/右键支持复制选区与粘贴，纯 HTTP 局域网无 `navigator.clipboard` 时自动降级（`execCommand` 复制 / 轻弹窗粘贴），并接入 `@wterm/dom` `onClipboardWrite`（OSC 52）。
+  - **终端内搜索栏**：`Ctrl+Shift+F` 或工具条按钮唤起搜索栏，复用 `@wterm/dom` 内置 `search()` / `findNext()` / `findPrevious()` / `clearSearch()`。
+  - **终端快捷键与可选 WebGL2 渲染器**：使用不与浏览器冲突的快捷键管理终端标签（如 `Alt+T` 新建、`Alt+W` 关闭、`Alt+1..9` 切换），设置页提供 `@wterm/dom` WebGL2 渲染开关（不支持时自动回退 DOM）。
+  - **保持主 Console 原始输出**：明确保留主 Console 原始内核与用户态输出，不做 `dmesg` 折叠或过滤。
+- **M2 · 文件工作流与轻量文本编辑**：
+  - **传输体验补齐**：上传与下载均支持取消（`AbortController` + 关闭对应 Guest 子进程）以及实时字节进度显示（补齐第 5.3 节下载进度与取消）。
+  - **基础文件管理**：Guest 目录浏览弹窗增加新建目录、重命名、删除（二次确认）、多选打包下载 `.tar.gz`、以及弹窗内直接拖拽文件上传到当前浏览目录。
+  - **轻量文本查看与编辑**：对小体积纯文本/脚本/配置文件（带体积上限与二进制字节保护）提供弹窗内纯文本查看与编辑并写回 Guest，不引入重型编辑器依赖。
+- **M3 · 发行版镜像生态与网络/端口能力**：
+  - **发行版镜像管理增强**：支持编辑已有自定义镜像条目；新增从含 `distros.json` 索引的镜像源基址一键拉取可用发行版列表并勾选导入（严格保持按需加载与零自动下载原则）。
+  - **Wisp 连通性测试与流量展示**：设置页提供 Wisp 一键连通性探测（真实 WebSocket 握手并验证 Wisp 9 字节 `CONTINUE` 首帧 `type === 3`，明确区分超时、Origin 拒绝、协议不匹配等错误）；运行态定期读取 `vm.stats().net` 在状态栏展示实时收发流量与连接数。
+  - **HTTP `fetchRoutes` 路由配置**：支持在设置页配置域名到目标基础 URL 的 `NetSpec.backend.routes` 映射，既可配合 Wisp 也可在未填 Wisp 地址时以 `servers: []` 独立生效（并在 UI 明确说明受限于浏览器 CORS 与纯 HTTP）。
+  - **轻量 Guest 端口预览/请求面板**：通过 `vm.connect(port)` + `fetchOver()` 在弹窗内向 Guest `127.0.0.1:<port>` 发 HTTP 请求，支持查看状态码/响应头/正文及沙箱 `iframe srcdoc` 简易 HTML 预览，**不注册根路径 Service Worker**。
+
+### 2.3 V2 演进目标（预留，不在 V1/V1.1 实现）
 
 - 开启 `/dev/fb0` Framebuffer `<canvas>` 折叠/分屏视图、`evdev` 键鼠输入与 Web Audio（`createAudioOut()`）。
 - 按需懒加载 Guest OpenGL ES（`virgl.mjs` + `virgl.wasm`）与 Vulkan（`kwvk-naga.wasm`），或按需集成 `wland` Wayland 视图。
 - 当宿主或独立新标签页具备 `crossOriginIsolated` 时，根据 `webCpuBlocker({ worker: true })` 自动解锁多核 SMP（`cpus > 1`）与共享内存传输选项。
 - 可选 Session 内存快照挂起与恢复（`vm.snapshot()` / `createKernel({ restore })`）。
 
-### 2.3 非目标（明确不做）
+### 2.4 非目标（明确不做）
 
 - 不引入 Go/Lua 后端，不调用任何 GoDesk Host API（`/api/v1/*` 或 `/extensions/{id}/api/*`）。
 - 不修改 GoDesk 核心前端或后端代码（包括不强行向 GoDesk 注入 COOP/COEP 响应头）。
-- 不复刻官方 `unkernel.dev` 的套娃桌面、Showcase 应用商店、随机在线壁纸或根路径 `/vm-sw.js` 本地 Web 预览代理。
+- 不复刻官方 `unkernel.dev` 的套娃桌面、Showcase 应用商店、随机在线壁纸或注册根路径 `/vm-sw.js` Service Worker（V1.1 的 Guest 端口预览改用弹窗内 `vm.connect()` + `fetchOver()`，不占用站点头域 SW）。
 - 不将 `debian.erofs`（~57 MiB）或其他大型发行版镜像直接塞入插件 ZIP。
 - 不与被管理主机文件系统直接互通（浏览器用户如需在两处搬运文件，通过常规浏览器下载/上传完成）。
+- V1.1 明确不做：Playwright 等浏览器 E2E 自动化测试套件（继续保持 Vitest 单元测试 + 人工验证清单）、拖拽上传整个本地文件夹的递归遍历、以及基于 `vm.mount()` + `showDirectoryPicker` 的 9P 本机目录挂载（确保局域网纯 HTTP 与多浏览器一致可用）。
 
 ---
 
@@ -276,6 +297,22 @@ const vm = await createKernel({
      ```
    - V1 注册 `NoopDisplayAdapter`（`enabled: false`，`bootOptions()` 返回 `{}`），工作区与标签栏保留可选视图切换位；V2 接入 `/dev/fb0` Canvas + `evdev`、WebGL2 `virgl` 或 `wland` 时仅需实现该接口并挂载至 `DisplaySlot`，不改动内核控制器与终端代码。
 
+### 5.6 V1.1 增量契约要点
+
+1. **磁盘锁生命周期（`runtime/storage.ts` + `runtime/kernelController.ts`）**：
+   - `acquireDiskLock()` 返回包含显式 `release()` 方法的锁句柄（或由同一页面控制器复用已持有锁，在停止/卸载时释放），保证同一标签页「启动 → 关机 → 再次启动」不再与自身锁冲突而误入只读快照模式。
+2. **`distros.json` 镜像源索引导入（`runtime/distros.ts` + `components/SettingsDialog.tsx`）**：
+   - 从用户输入的镜像源基址拉取 `<baseUrl>/distros.json`，校验 `{ distros: [{ name, file, size, sha256 }] }` 结构，基于 `baseUrl` 解析各镜像的相对 URL。
+   - 仅在弹窗列出可用镜像并将用户勾选条目写入 `customDistros`（不触发任何 `.erofs`/`.ext4` 预下载）。
+3. **文件传输取消、管理与轻量文本编辑（`runtime/files.ts` + `components/FileBrowserDialog.tsx`）**：
+   - `uploadFile` 与 `readPaths` 增加 `signal?: AbortSignal` 与 `onBytes?: (bytes: number) => void`；触发中止时关闭对应 Guest 子进程（`p.close()`）与输入输出流，清理未完成临时文件并拒绝 Promise（`AbortError`）。
+   - `mkdir` / `rename` / `remove` 与多选打包均通过 POSIX/BusyBox 兼容脚本或 `readPaths(vm, selectedPaths)` 执行。
+   - 纯文本查看/编辑在读取前检查文件大小上限（如 ≤ 512 KiB）并检测 NUL（`\0`）字节，拒绝二进制文件以保护页面内存与数据安全；保存时沿用安全写入流写回 Guest。
+4. **网络探测、`fetchRoutes` 与 Guest 端口预览（`runtime/network.ts` + `components/SettingsDialog.tsx` + 端口预览弹窗）**：
+   - **Wisp 真实探测**：使用 `new WebSocket(url)`（`binaryType = "arraybuffer"`）在超时窗口内等待 Wisp 服务端返回至少 9 字节且 `data[0] === 3`（Wisp `CONTINUE` 控制帧）后立即关闭连接，区分握手超时、连接被拒/Origin 拦截、非 Wisp 协议响应。
+   - **`fetchRoutes` 构造**：`buildNetSpec()` 在配置了 `wispUrl` 或非空 `fetchRoutes` 时返回 `NetSpec`；当仅配置 `fetchRoutes` 而未填 `wispUrl` 时，使用 `{ kind: "net", backend: { kind: "wisp", servers: [], routes } }`，使域名 HTTP `fetch` 转发可在离线基线下独立生效。
+   - **端口预览**：在 Guest 端口预览/请求面板中通过 `vm.connect(port)` 配合 SDK `fetchOver()` 向 Guest `127.0.0.1:<port>` 发起单次 HTTP 请求，展示状态码、响应头与正文，HTML 响应使用受限 `<iframe sandbox="..." srcdoc="...">` 预览。
+
 ---
 
 ## 6. 构建、打包与合规规范
@@ -295,11 +332,12 @@ const vm = await createKernel({
 
 ### 阶段划分
 
-| 阶段 | 目标 | 核心交付 |
-| --- | --- | --- |
-| **Phase 0（PoC 验证）** | 验证所有浏览器与宿主底层假设 | 最小 Vite 页在 GoDesk iframe 中完成 [可行性评估 第 6 节](../feasibility-assessment.md#6-实现前最小验证清单poc-验收项) 的 6 项实测 |
-| **Phase 1（V1 核心发布）** | 交付可用的轻量纯前端插件 | 镜像选择（内置 Alpine/BusyBox + 远程 CORS URL）、单核 Worker 启停、多标签 `@wterm/dom` 终端、Guest 文件流式上传与目录浏览下载、IndexedDB 持久化与 `.kwsparse.gz` 备份、Wisp 设置项与 GUI 槽位预留 |
-| **Phase 2（图形与性能扩展）** | 按需增强交互与算力 | `/dev/fb0` Canvas + `evdev` 面板、可选音频输出、按需懒加载 GL/Vulkan 选项、跨源隔离环境下自动解锁多核 SMP |
+| 阶段 | 状态 | 目标 | 核心交付 |
+| --- | --- | --- | --- |
+| **Phase 0（PoC 验证）** | 已完成 | 验证浏览器与宿主底层假设 | 在 Extension Host 静态服务与 Range 冒烟场景下验证核心假设 |
+| **Phase 1（V1 核心基线）** | 已完成 | 交付可用的轻量纯前端插件 | 镜像选择（内置 Alpine/BusyBox + 远程 CORS URL）、单核 Worker 启停、多标签 `@wterm/dom` 终端、Guest 文件流式上传与目录浏览下载、IndexedDB 持久化与 `.kwsparse.gz` 备份、Wisp 设置项与 GUI 槽位预留、中英双语、90 项单元测试、8.0 MiB 安装包 |
+| **Phase 1.1（V1.1 体验与能力完善）** | 待实施（规划已确认） | 修复同页重启自锁并打磨终端、文件与网络生态 | **M1**：磁盘锁释放/复用、剪贴板（HTTP 降级 + OSC 52）、终端搜索栏、不冲突标签快捷键、可选 WebGL2 渲染；**M2**：上传/下载取消与字节进度、目录新建/重命名/删除/多选打包/弹窗拖拽上传、小文本查看与编辑；**M3**：自定义镜像编辑与 `distros.json` 索引导入、Wisp 真实握手探测与状态栏流量统计、`fetchRoutes` 配置、弹窗内 `vm.connect` + `fetchOver` 端口预览 |
+| **Phase 2（图形与性能扩展）** | 预留 | 按需增强交互与算力 | `/dev/fb0` Canvas + `evdev` 面板、可选音频输出、按需懒加载 GL/Vulkan 选项、跨源隔离环境下自动解锁多核 SMP |
 
 ### V1 验收标准
 
@@ -309,3 +347,20 @@ const vm = await createKernel({
 4. **单核稳定交互**：在无 COOP/COEP 的 GoDesk 窗口中可启动 Alpine，运行常规命令（`uname -a`、shell 脚本、编辑文件），多标签终端缩放与输入正常，窗口最小化再还原会话不中断。
 5. **文件与持久化闭环**：可在目录浏览弹窗中浏览、上传并下载文件（内容 SHA-256 一致）；写入文件经 Sync 或正常关机后，关闭并重开 GoDesk 窗口数据仍保留；导出 `.kwsparse.gz` 后重置再导入可恢复原数据；双标签打开能触发磁盘锁保护。
 6. **异常降级清晰**：不支持 JSPI 的浏览器不下载 WASM 并展示版本指引；无效远程镜像 URL 或 Wisp 地址报错明确、可恢复。
+
+### V1.1 验收标准（Vitest 单测 + 人工验证清单）
+
+1. **M1 稳定性与终端验证**：
+   - 同一窗口内连续执行「启动 → 安全关机/强制停止 → 再次启动」，数据盘保持 `persistent` 持久化模式而非自锁降级为只读快照；跨标签页双开仍能触发只读快照保护。
+   - 在纯 HTTP 局域网与 HTTPS/`localhost` 环境下终端复制/粘贴可用，Guest 内执行 OSC 52 序列可同步写入剪贴板。
+   - `Ctrl+Shift+F` 与按钮均可打开搜索栏完成文本匹配与上/下跳转；`Alt+T` / `Alt+W` / `Alt+1..9` 标签操作不触发浏览器关闭/新建页热键冲突；WebGL2 开关开启且环境不支持时可平滑回退 DOM。
+   - 主 Console 保持原生内核与用户态输出，无隐藏或截断。
+2. **M2 文件工作流验证**：
+   - 上传与下载均显示实时字节进度，点击取消可立即中止传输且不在 Guest 留下半截临时文件。
+   - 目录弹窗支持新建目录、重命名、二次确认删除、多选打包导出 `.tar.gz` 以及直接向当前目录拖拽上传文件。
+   - 可查看与编辑小体积纯文本文件并写回 Guest（内容一致）；超出体积上限或含二进制 NUL 字节的文件拒绝作为纯文本打开并给出清晰提示。
+3. **M3 镜像生态与网络验证**：
+   - 支持编辑既有自定义镜像条目；输入含 `distros.json` 的镜像基址可拉取索引并勾选导入，导入过程及页面空闲期均零 `.erofs` 下载。
+   - 设置页 Wisp 测试可执行真实 WebSocket 握手并校验 `CONTINUE` 首帧，不可达/被拒/非 Wisp 端点报错准确；运行态开启网络时状态栏实时更新收发流量与连接数。
+   - 配置 `fetchRoutes` 后（无论是否填写 Wisp 地址），Guest 内对应域名 HTTP 请求可通过浏览器 `fetch` 返回响应。
+   - Guest 端口预览面板可通过 `vm.connect(port)` + `fetchOver()` 访问 Guest `127.0.0.1:<port>` 的 HTTP 服务（支持响应头/正文查看与受限 `iframe srcdoc` HTML 预览），且网络面板无 `/vm-sw.js` 注册。
