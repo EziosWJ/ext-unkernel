@@ -3,10 +3,27 @@
 面向 [GoDesk](https://github.com/EziosWJ/GoDesk) 与 [Extension Host](https://github.com/EziosWJ/Extension-Host) 的纯 Web 独立插件，将 [Unkernel](https://github.com/pithings/unkernel)（编译为 WebAssembly 的真实 Linux 内核）以零宿主机后端的方式集成到浏览器窗口中。
 
 - **插件 ID**：`de.jianwang.unkernel`
-- **当前阶段**：技术评估与方案设计（尚未生成前端构建产物 `web/`）
+- **当前阶段**：V1 已实现并完成静态打包与 Range 冒烟验证（`dist/de.jianwang.unkernel-0.1.0.zip`）
 - **核心原则**：纯前端、零 Go/Lua 后端、零 Host API 依赖、浏览器端本地计算与持久化
 
-## 核心特性规划
+## 快速开始（构建与打包）
+
+```sh
+pnpm install
+pnpm run fetch-assets   # 下载并校验固定版本的 unkernel.wasm.gz 与 alpine.erofs 到 public/
+pnpm typecheck
+pnpm test
+pnpm build              # 构建纯静态前端至 web/
+pnpm run validate       # 运行 ext pkg && ext validate dist/de.jianwang.unkernel-0.1.0.zip
+```
+
+本地联调：
+
+```sh
+ext dev                 # 启动独立 Extension Host 调试（或安装 dist/*.zip 到 GoDesk）
+```
+
+## 核心特性
 
 - **纯客户端运行**：通过官方 TypeScript SDK（`unkernel/web`）在浏览器 Web Worker 中单核启动真实 Linux 内核，不占用 GoDesk 宿主机 CPU/内存，不修改 GoDesk 核心代码。
 - **混合资源按需加载**：插件 ZIP 仅内置 `unkernel.wasm.gz`（~4 MiB）与 `alpine.erofs`（~4 MiB），点击“启动”时才拉取；Debian 等大型镜像或自定义镜像通过可配置 CORS URL 按需 Range 读取。
