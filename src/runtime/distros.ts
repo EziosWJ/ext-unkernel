@@ -78,6 +78,96 @@ export interface DistroProbeFailure {
 
 export type DistroProbeResult = DistroProbeSuccess | DistroProbeFailure;
 
+export interface DistroIndexCandidate {
+  name: string;
+  file: string;
+  url: string;
+  size: number;
+  sha256: string;
+}
+
+export type DistroIndexResult =
+  | { ok: true; indexUrl: string; entries: DistroIndexCandidate[] }
+  | { ok: false; error: string };
+
+/** Fetch mirror metadata only. Image URLs are resolved for later use. */
+export async function fetchDistroIndex(
+  baseUrl: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<DistroIndexResult> {
+  const target = baseUrl.trim();
+  if (!target) return { ok: false, error: t("errors.distroIndex.urlRequired") };
+
+  let indexUrl: string;
+  try {
+    const base = new URL(target, typeof location === "undefined" ? undefined : location.href);
+    if (base.pathname === "distros.json" || base.pathname.endsWith("/distros.json")) {
+      indexUrl = base.href;
+    } else {
+      if (!base.pathname.endsWith("/")) base.pathname += "/";
+      indexUrl = new URL("distros.json", base).href;
+    }
+  } catch {
+    return { ok: false, error: t("errors.distroIndex.badUrl", { url: target }) };
+  }
+
+  let response: Response;
+  try {
+    response = await fetchImpl(indexUrl, { cache: "no-cache" });
+  } catch {
+    return { ok: false, error: t("errors.distroIndex.fetchFailed", { url: indexUrl }) };
+  }
+  if (!response.ok) {
+    discardBody(response);
+    return {
+      ok: false,
+      error: t("errors.distroIndex.httpStatus", { url: indexUrl, status: response.status }),
+    };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = await response.json();
+  } catch {
+    return { ok: false, error: t("errors.distroIndex.badJson", { url: indexUrl }) };
+  }
+  if (
+    !parsed || typeof parsed !== "object" ||
+    !("distros" in parsed) || !Array.isArray(parsed.distros)
+  ) {
+    return { ok: false, error: t("errors.distroIndex.badSchema") };
+  }
+  const rawEntries: unknown[] = parsed.distros;
+  if (rawEntries.length === 0) {
+    return { ok: false, error: t("errors.distroIndex.empty") };
+  }
+
+  const entries: DistroIndexCandidate[] = [];
+  for (const [index, entry] of rawEntries.entries()) {
+    const invalidEntry = () => ({
+      ok: false as const,
+      error: t("errors.distroIndex.badEntry", { number: index + 1 }),
+    });
+    if (!entry || typeof entry !== "object") return invalidEntry();
+    const { name, file, size, sha256 } = entry as Record<string, unknown>;
+    if (
+      typeof name !== "string" || !name.trim() ||
+      typeof file !== "string" || !/\.(erofs|ext4)$/i.test(file) ||
+      /[/\\:?#]/.test(file) || file.includes("..") ||
+      typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0 ||
+      typeof sha256 !== "string" || !/^[0-9a-f]{64}$/i.test(sha256)
+    ) {
+      return invalidEntry();
+    }
+    try {
+      entries.push({ name: name.trim(), file, url: new URL(file, indexUrl).href, size, sha256 });
+    } catch {
+      return invalidEntry();
+    }
+  }
+  return { ok: true, indexUrl, entries };
+}
+
 /** Best-effort release of a probe response body we do not read. */
 function discardBody(response: Response): void {
   const body = response.body;

@@ -1849,6 +1849,50 @@ textarea {
   border-top: 1px dashed var(--border);
 }
 
+.distro-edit-form {
+  padding-top: 8px;
+}
+
+.distro-mirror-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.distro-mirror-form .form-field {
+  flex: 1;
+}
+
+.distro-mirror-list {
+  max-height: 210px;
+  margin-bottom: 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.distro-mirror-list li + li {
+  border-top: 1px solid var(--border);
+}
+
+.distro-mirror-list .checkbox-row {
+  display: flex;
+  padding: 6px 9px;
+}
+
+.distro-mirror-list input {
+  flex: none;
+}
+
+.distro-mirror-tag {
+  margin-left: auto;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 .form-message {
   font-size: 11.5px;
   line-height: 1.45;

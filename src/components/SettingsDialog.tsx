@@ -1,14 +1,18 @@
 // Settings & diagnostics dialog (Task 5): remote image registry with a Range +
 // CORS probe, kernel memory, /data persistence, terminal font size, the reserved
 // Wisp proxy field with validation, environment diagnostics and the license
-// links. Edits are saved immediately through App's preference store; the only
-// side effects are probeRemoteDistro() and runPreflight(), never a boot.
+// links. Settings updates are saved through App's preference store.
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { autoMemoryMiB } from "unkernel/web";
 import { useI18n } from "../i18n/I18nContext";
 import type { LanguagePreference } from "../i18n/language";
 import type { TFunction } from "../i18n/translate";
-import { probeRemoteDistro, type DistroProbeResult } from "../runtime/distros";
+import {
+  fetchDistroIndex,
+  probeRemoteDistro,
+  type DistroIndexResult,
+  type DistroProbeResult,
+} from "../runtime/distros";
 import type { KernelSnapshotState } from "../runtime/kernelController";
 import { validateWispUrl } from "../runtime/network";
 import {
@@ -157,6 +161,244 @@ function isResolvableUrl(value: string): boolean {
   }
 }
 
+type DistroFields = Omit<CustomDistro, "id">;
+
+function appendCustomDistros(current: CustomDistro[], additions: DistroFields[]): CustomDistro[] {
+  const taken = new Set(current.map((distro) => distro.id));
+  const baseId = `custom-${Date.now().toString(36)}`;
+  let id = baseId;
+  let suffix = 2;
+  const entries = additions.map((fields) => {
+    while (taken.has(id)) id = `${baseId}-${suffix++}`;
+    taken.add(id);
+    return { id, ...fields };
+  });
+  return [...current, ...entries];
+}
+
+function DistroForm({ distro, onSave, onCancel, notice, onClearNotice }: {
+  distro?: CustomDistro;
+  onSave(fields: DistroFields): void;
+  onCancel?(): void;
+  notice?: string | null;
+  onClearNotice?(): void;
+}) {
+  const { t } = useI18n();
+  const [name, setName] = useState(distro?.name ?? "");
+  const [url, setUrl] = useState(distro?.url ?? "");
+  const [description, setDescription] = useState(distro?.description ?? "");
+  const [error, setError] = useState<string | null>(null);
+
+  const clearFeedback = () => {
+    setError(null);
+    onClearNotice?.();
+  };
+
+  const handleSave = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const cleanName = name.trim();
+    const cleanUrl = url.trim();
+    const cleanDescription = description.trim();
+    onClearNotice?.();
+    if (!cleanName || !cleanUrl) {
+      setError(t("settings.distros.required"));
+      return;
+    }
+    if (!isResolvableUrl(cleanUrl)) {
+      setError(t("settings.distros.badUrl"));
+      return;
+    }
+    onSave({
+      name: cleanName,
+      url: cleanUrl,
+      ...(cleanDescription ? { description: cleanDescription } : {}),
+    });
+    setError(null);
+    if (!distro) {
+      setName("");
+      setUrl("");
+      setDescription("");
+    }
+  };
+
+  return (
+    <form className={distro ? "distro-edit-form" : "inline-form"} onSubmit={handleSave}>
+      <div className="form-grid form-grid-3">
+        <label className="form-field">
+          <span className="form-field-label">{t("settings.distros.formName")}</span>
+          <input
+            className="input"
+            value={name}
+            placeholder={t("settings.distros.namePlaceholder")}
+            onChange={(event) => {
+              setName(event.target.value);
+              clearFeedback();
+            }}
+          />
+        </label>
+        <label className="form-field">
+          <span className="form-field-label">{t("settings.distros.formUrl")}</span>
+          <input
+            className="input input-mono"
+            value={url}
+            placeholder="https://example.com/debian.erofs"
+            spellCheck={false}
+            onChange={(event) => {
+              setUrl(event.target.value);
+              clearFeedback();
+            }}
+          />
+        </label>
+        <label className="form-field">
+          <span className="form-field-label">{t("settings.distros.description")}</span>
+          <input
+            className="input"
+            value={description}
+            placeholder={t("settings.distros.descriptionPlaceholder")}
+            onChange={(event) => setDescription(event.target.value)}
+          />
+        </label>
+      </div>
+      <div className="button-row" style={{ marginTop: 8 }}>
+        <button type="submit" className="btn btn-accent">
+          {t(distro ? "settings.distros.save" : "settings.distros.add")}
+        </button>
+        {onCancel ? (
+          <button type="button" className="btn" onClick={onCancel}>
+            {t("common.cancel")}
+          </button>
+        ) : null}
+        {error ? <span className="form-message is-error" role="alert">{error}</span> : null}
+        {notice ? <span className="form-message is-good" role="status">{notice}</span> : null}
+      </div>
+    </form>
+  );
+}
+
+function DistroMirrorImport({ distros, onImport }: {
+  distros: CustomDistro[];
+  onImport(entries: DistroFields[]): void;
+}) {
+  const { t } = useI18n();
+  const [mirrorUrl, setMirrorUrl] = useState("");
+  const [fetching, setFetching] = useState(false);
+  const [result, setResult] = useState<DistroIndexResult | null>(null);
+  const [unchecked, setUnchecked] = useState<Set<number>>(new Set());
+  const [importedCount, setImportedCount] = useState<number | null>(null);
+
+  const addedUrls = new Set(distros.map((distro) => distro.url));
+  const candidates = (result?.ok ? result.entries : []).map((entry, index) => {
+    const alreadyAdded = addedUrls.has(entry.url);
+    return { ...entry, alreadyAdded, checked: !alreadyAdded && !unchecked.has(index) };
+  });
+
+  const handleFetchIndex = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (fetching) return;
+    setFetching(true);
+    setResult(null);
+    setUnchecked(new Set());
+    setImportedCount(null);
+    try {
+      setResult(await fetchDistroIndex(mirrorUrl));
+    } finally {
+      setFetching(false);
+    }
+  };
+
+  const handleImport = () => {
+    const seen = new Set(addedUrls);
+    const entries: DistroFields[] = [];
+    for (const candidate of candidates) {
+      if (!candidate.checked || seen.has(candidate.url)) continue;
+      entries.push({ name: candidate.name, url: candidate.url });
+      seen.add(candidate.url);
+    }
+    if (!entries.length) return;
+    onImport(entries);
+    setImportedCount(entries.length);
+  };
+
+  return (
+    <section className="inline-form" aria-labelledby="settings-distro-mirror-title">
+      <h4 className="dialog-section-title" id="settings-distro-mirror-title">
+        {t("settings.distros.mirrorTitle")}
+      </h4>
+      <form className="distro-mirror-form" onSubmit={handleFetchIndex}>
+        <label className="form-field">
+          <span className="form-field-label">{t("settings.distros.mirrorUrl")}</span>
+          <input
+            className="input input-mono"
+            value={mirrorUrl}
+            placeholder="https://mirror.example.com/v0.2/"
+            spellCheck={false}
+            disabled={fetching}
+            onChange={(event) => {
+              setMirrorUrl(event.target.value);
+              setResult(null);
+              setImportedCount(null);
+            }}
+          />
+        </label>
+        <button type="submit" className="btn" disabled={fetching}>
+          {t(fetching ? "settings.distros.fetchingIndex" : "settings.distros.fetchIndex")}
+        </button>
+      </form>
+      {result && !result.ok ? <p className="validation is-error" role="alert">{result.error}</p> : null}
+      {candidates.length > 0 ? (
+        <>
+          <ul className="data-table-wrap distro-mirror-list">
+            {candidates.map((candidate, index) => (
+              <li key={index}>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={candidate.checked}
+                    disabled={candidate.alreadyAdded}
+                    onChange={(event) => {
+                      const checked = event.target.checked;
+                      setUnchecked((current) => {
+                        const next = new Set(current);
+                        if (checked) next.delete(index);
+                        else next.add(index);
+                        return next;
+                      });
+                    }}
+                  />
+                  <span>
+                    <span className="table-strong">{candidate.name}</span>
+                    <span className="table-sub">
+                      <code className="table-mono">{candidate.file}</code> · {formatBytes(candidate.size)}
+                    </span>
+                  </span>
+                  {candidate.alreadyAdded ? (
+                    <span className="distro-mirror-tag">{t("settings.distros.alreadyAdded")}</span>
+                  ) : null}
+                </label>
+              </li>
+            ))}
+          </ul>
+          <div className="button-row">
+            <button
+              type="button"
+              className="btn btn-accent"
+              disabled={!candidates.some((candidate) => candidate.checked)}
+              onClick={handleImport}
+            >
+              {t("settings.distros.importSelected")}
+            </button>
+            {importedCount !== null ? (
+              <span className="form-message is-good" role="status">
+                {t("settings.distros.imported", { count: importedCount })}
+              </span>
+            ) : null}
+          </div>
+        </>
+      ) : null}
+    </section>
+  );
+}
+
 export default function SettingsDialog({
   preferences,
   onChange,
@@ -166,10 +408,8 @@ export default function SettingsDialog({
 }: SettingsDialogProps) {
   const { t } = useI18n();
   // Remote distro images
-  const [name, setName] = useState("");
-  const [url, setUrl] = useState("");
-  const [description, setDescription] = useState("");
-  const [formError, setFormError] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editNoticeId, setEditNoticeId] = useState<string | null>(null);
   const [formNotice, setFormNotice] = useState<string | null>(null);
   const [probes, setProbes] = useState<Record<string, ProbeState>>({});
 
@@ -216,40 +456,29 @@ export default function SettingsDialog({
     void runDiagnostics();
   }, [initialPreflight, runDiagnostics]);
 
-  const handleAddDistro = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const cleanName = name.trim();
-    const cleanUrl = url.trim();
-    const cleanDescription = description.trim();
-    if (!cleanName || !cleanUrl) {
-      setFormNotice(null);
-      setFormError(t("settings.distros.required"));
-      return;
-    }
-    if (!isResolvableUrl(cleanUrl)) {
-      setFormNotice(null);
-      setFormError(t("settings.distros.badUrl"));
-      return;
-    }
-    const taken = new Set<string>([DEFAULT_DISTRO_ID, "none", ...preferences.customDistros.map((d) => d.id)]);
-    let id = `custom-${Date.now().toString(36)}`;
-    let suffix = 2;
-    while (taken.has(id)) {
-      id = `custom-${Date.now().toString(36)}-${suffix}`;
-      suffix += 1;
-    }
-    const entry: CustomDistro = {
-      id,
-      name: cleanName,
-      url: cleanUrl,
-      ...(cleanDescription ? { description: cleanDescription } : {}),
-    };
-    onChange({ customDistros: [...preferences.customDistros, entry] });
-    setName("");
-    setUrl("");
-    setDescription("");
-    setFormError(null);
-    setFormNotice(t("settings.distros.added", { name: cleanName }));
+  const handleAddDistro = (fields: DistroFields) => {
+    onChange({ customDistros: appendCustomDistros(preferences.customDistros, [fields]) });
+    setFormNotice(t("settings.distros.added", { name: fields.name }));
+  };
+
+  const clearProbe = (id: string) => {
+    setProbes((current) => {
+      if (!Object.hasOwn(current, id)) return current;
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+  };
+
+  const handleEditDistro = (distro: CustomDistro, fields: DistroFields) => {
+    onChange({
+      customDistros: preferences.customDistros.map((entry) =>
+        entry.id === distro.id ? { id: distro.id, ...fields } : entry,
+      ),
+    });
+    if (distro.url !== fields.url) clearProbe(distro.id);
+    setEditingId(null);
+    setEditNoticeId(distro.id);
   };
 
   const handleRemoveDistro = (distro: CustomDistro) => {
@@ -258,32 +487,27 @@ export default function SettingsDialog({
     };
     if (preferences.selectedDistroId === distro.id) patch.selectedDistroId = DEFAULT_DISTRO_ID;
     onChange(patch);
-    setProbes((current) => {
-      if (!(distro.id in current)) return current;
-      const next = { ...current };
-      delete next[distro.id];
-      return next;
-    });
+    if (editingId === distro.id) setEditingId(null);
+    if (editNoticeId === distro.id) setEditNoticeId(null);
+    clearProbe(distro.id);
     setFormNotice(t("settings.distros.removed", { name: distro.name }));
   };
 
   const handleProbe = async (distro: CustomDistro) => {
-    setProbes((current) => ({
-      ...current,
-      [distro.id]: { phase: "testing", message: t("settings.distros.probeSending") },
-    }));
+    const pending: ProbeState = { phase: "testing", message: t("settings.distros.probeSending") };
+    setProbes((current) => ({ ...current, [distro.id]: pending }));
+    let summary: ProbeState;
     try {
-      const result = await probeRemoteDistro(distro.url);
-      setProbes((current) => ({ ...current, [distro.id]: probeSummary(result, t) }));
+      summary = probeSummary(await probeRemoteDistro(distro.url), t);
     } catch (error) {
-      setProbes((current) => ({
-        ...current,
-        [distro.id]: {
-          phase: "fail",
-          message: t("settings.distros.probeFailed", { detail: errorMessage(error) }),
-        },
-      }));
+      summary = {
+        phase: "fail",
+        message: t("settings.distros.probeFailed", { detail: errorMessage(error) }),
+      };
     }
+    setProbes((current) =>
+      current[distro.id] === pending ? { ...current, [distro.id]: summary } : current,
+    );
   };
 
   const commitMemory = () => {
@@ -399,6 +623,18 @@ export default function SettingsDialog({
                             <button
                               type="button"
                               className="btn btn-sm"
+                              aria-expanded={editingId === distro.id}
+                              aria-label={t("settings.distros.editAria", { name: distro.name })}
+                              onClick={() => {
+                                setEditNoticeId(null);
+                                setEditingId(distro.id);
+                              }}
+                            >
+                              {t("settings.distros.edit")}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
                               disabled={probe?.phase === "testing"}
                               onClick={() => void handleProbe(distro)}
                               title={t("settings.distros.testTitle")}
@@ -423,6 +659,26 @@ export default function SettingsDialog({
                           </div>
                         </td>
                       </tr>
+                      {editNoticeId === distro.id ? (
+                        <tr className="data-table-detail">
+                          <td colSpan={3}>
+                            <span className="form-message is-good" role="status">
+                              {t("settings.distros.updated", { name: distro.name })}
+                            </span>
+                          </td>
+                        </tr>
+                      ) : null}
+                      {editingId === distro.id ? (
+                        <tr className="data-table-detail">
+                          <td colSpan={3}>
+                            <DistroForm
+                              distro={distro}
+                              onSave={(fields) => handleEditDistro(distro, fields)}
+                              onCancel={() => setEditingId(null)}
+                            />
+                          </td>
+                        </tr>
+                      ) : null}
                       {probe ? (
                         <tr className="data-table-detail">
                           <td colSpan={3}>
@@ -443,63 +699,18 @@ export default function SettingsDialog({
           </div>
         )}
 
-        <form className="inline-form" onSubmit={handleAddDistro}>
-          <div className="form-grid form-grid-3">
-            <label className="form-field" htmlFor="settings-distro-name">
-              <span className="form-field-label">{t("settings.distros.formName")}</span>
-              <input
-                id="settings-distro-name"
-                className="input"
-                value={name}
-                placeholder={t("settings.distros.namePlaceholder")}
-                onChange={(event) => {
-                  setName(event.target.value);
-                  setFormError(null);
-                  setFormNotice(null);
-                }}
-              />
-            </label>
-            <label className="form-field" htmlFor="settings-distro-url">
-              <span className="form-field-label">{t("settings.distros.formUrl")}</span>
-              <input
-                id="settings-distro-url"
-                className="input input-mono"
-                value={url}
-                placeholder="https://example.com/debian.erofs"
-                spellCheck={false}
-                onChange={(event) => {
-                  setUrl(event.target.value);
-                  setFormError(null);
-                  setFormNotice(null);
-                }}
-              />
-            </label>
-            <label className="form-field" htmlFor="settings-distro-description">
-              <span className="form-field-label">{t("settings.distros.description")}</span>
-              <input
-                id="settings-distro-description"
-                className="input"
-                value={description}
-                placeholder={t("settings.distros.descriptionPlaceholder")}
-                onChange={(event) => setDescription(event.target.value)}
-              />
-            </label>
-          </div>
-          <div className="button-row" style={{ marginTop: 8 }}>
-            <button type="submit" className="btn btn-accent">
-              {t("settings.distros.add")}
-            </button>
-            {formError ? (
-              <span className="form-message is-error" role="alert">
-                {formError}
-              </span>
-            ) : formNotice ? (
-              <span className="form-message is-good" role="status">
-                {formNotice}
-              </span>
-            ) : null}
-          </div>
-        </form>
+        <DistroForm
+          onSave={handleAddDistro}
+          notice={formNotice}
+          onClearNotice={() => setFormNotice(null)}
+        />
+
+        <DistroMirrorImport
+          distros={preferences.customDistros}
+          onImport={(entries) =>
+            onChange({ customDistros: appendCustomDistros(preferences.customDistros, entries) })
+          }
+        />
 
         <details className="details-toggle">
           <summary>{t("settings.distros.corsSummary")}</summary>
